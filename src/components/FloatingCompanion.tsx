@@ -16,14 +16,17 @@ import { Companion3D } from './Companion3D';
 declare global {
   interface Window {
     nexaDesktop?: {
-      isElectron: true;
-      moveWindow(x: number, y: number, persist?: boolean): Promise<{ ok: boolean; x?: number; y?: number }>;
-      toggleVisibility(show?: boolean): Promise<boolean>;
-      setStartup(enabled: boolean): Promise<{ openAtLogin: boolean }>;
-      hasCredential(providerId: string): Promise<boolean>;
-      showNotification(title: string, body: string): Promise<boolean>;
-      quit(): Promise<void>;
-      onAction(callback: (action: string) => void): () => void;
+        isElectron: true;
+        isCompanionWindow: boolean;
+        moveWindow(x: number, y: number, persist?: boolean): Promise<{ ok: boolean; x?: number; y?: number }>;
+        setCompanionVisible(visible: boolean): Promise<{ ok: boolean }>;
+        setStartup(enabled: boolean): Promise<{ ok: boolean; openAtLogin?: boolean }>;
+        getGeminiCredentialStatus(): Promise<{ configured: boolean }>;
+        saveGeminiCredential(secret: string): Promise<{ ok: boolean; configured?: boolean; error?: string }>;
+        onMainAction(callback: (action: string) => void): () => void;
+        requestMainAction(action: 'chat' | 'settings' | 'check'): Promise<{ ok: boolean }>;
+        notifyRendererReady(): Promise<{ ok: boolean }>;
+        quit(): Promise<{ ok: boolean }>;
     };
   }
 }
@@ -37,6 +40,7 @@ export function FloatingCompanion() {
   const setSettingsOpen = useNexaStore((s) => s.setSettingsOpen);
   const updateSettings = useNexaStore((s) => s.updateSettings);
   const runSystemCheck = useNexaStore((s) => s.runSystemCheck);
+  const isDesktopCompanion = window.nexaDesktop?.isCompanionWindow === true;
 
   const copy = getCopy(settings.language);
   const isRtl = settings.language === 'ar';
@@ -47,8 +51,8 @@ export function FloatingCompanion() {
   const [imgFailed, setImgFailed] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number }>({
-    x: settings.posX,
-    y: settings.posY,
+    x: isDesktopCompanion ? 0 : settings.posX,
+    y: isDesktopCompanion ? 0 : settings.posY,
   });
 
   const draggingRef = useRef<{
@@ -62,8 +66,8 @@ export function FloatingCompanion() {
     active: false,
     startX: 0,
     startY: 0,
-    originX: settings.posX,
-    originY: settings.posY,
+    originX: isDesktopCompanion ? 0 : settings.posX,
+    originY: isDesktopCompanion ? 0 : settings.posY,
     moved: false,
   });
 
@@ -72,6 +76,7 @@ export function FloatingCompanion() {
   }, [activeAvatar?.imageUrl]);
 
   useEffect(() => {
+    if (isDesktopCompanion) return;
     const clampX = Math.max(
       16,
       Math.min(settings.posX, (typeof window !== 'undefined' ? window.innerWidth : 1280) - settings.characterSize - 16),
@@ -81,7 +86,7 @@ export function FloatingCompanion() {
       Math.min(settings.posY, (typeof window !== 'undefined' ? window.innerHeight : 800) - settings.characterSize - 24),
     );
     setDragPos({ x: clampX, y: clampY });
-  }, [settings.posX, settings.posY, settings.characterSize]);
+  }, [settings.posX, settings.posY, settings.characterSize, isDesktopCompanion]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -115,6 +120,11 @@ export function FloatingCompanion() {
       draggingRef.current.moved = true;
     }
 
+    if (draggingRef.current.moved && isDesktopCompanion) {
+      void window.nexaDesktop?.moveWindow(Math.round(e.screenX - e.clientX), Math.round(e.screenY - e.clientY), false);
+      return;
+    }
+
     if (draggingRef.current.moved) {
       const maxX = Math.max(16, window.innerWidth - settings.characterSize - 16);
       const maxY = Math.max(16, window.innerHeight - settings.characterSize - 24);
@@ -138,17 +148,24 @@ export function FloatingCompanion() {
     }
 
     if (draggingRef.current.moved) {
-      void updateSettings({ posX: dragPos.x, posY: dragPos.y });
       if (window.nexaDesktop?.isElectron) {
-        void window.nexaDesktop.moveWindow(dragPos.x, dragPos.y, true);
+        const x = isDesktopCompanion ? Math.round(e.screenX - e.clientX) : dragPos.x;
+        const y = isDesktopCompanion ? Math.round(e.screenY - e.clientY) : dragPos.y;
+        void window.nexaDesktop.moveWindow(x, y, true);
       }
+      if (!isDesktopCompanion) void updateSettings({ posX: dragPos.x, posY: dragPos.y });
     } else {
-      setChatOpen(!chatOpen);
+      if (isDesktopCompanion) void window.nexaDesktop?.requestMainAction('chat');
+      else setChatOpen(!chatOpen);
     }
   };
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
+    if (isDesktopCompanion) {
+      void window.nexaDesktop?.requestMainAction('settings');
+      return;
+    }
     const menuWidth = 200;
     const menuHeight = 220;
     const x = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
@@ -174,7 +191,7 @@ export function FloatingCompanion() {
         data-pos-x={dragPos.x}
         data-pos-y={dragPos.y}
         style={{
-          transform: `translate3d(${dragPos.x}px, ${dragPos.y}px, 0)`,
+          transform: isDesktopCompanion ? 'none' : `translate3d(${dragPos.x}px, ${dragPos.y}px, 0)`,
           opacity: settings.characterOpacity,
         }}
         className="fixed top-0 left-0 z-40 select-none"
@@ -261,7 +278,8 @@ export function FloatingCompanion() {
             role="menuitem"
             onClick={() => {
               setContextMenu(null);
-              void runSystemCheck();
+              if (isDesktopCompanion) void window.nexaDesktop?.requestMainAction('check');
+              else void runSystemCheck();
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
@@ -273,7 +291,8 @@ export function FloatingCompanion() {
             role="menuitem"
             onClick={() => {
               setContextMenu(null);
-              setSettingsOpen(true);
+              if (isDesktopCompanion) void window.nexaDesktop?.requestMainAction('settings');
+              else setSettingsOpen(true);
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >

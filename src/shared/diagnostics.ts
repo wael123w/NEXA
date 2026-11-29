@@ -26,7 +26,7 @@ export function getThresholdsFromSettings(settings: Pick<AppSettings, 'ramThresh
 /**
  * Pure deterministic diagnostic engine.
  * Evaluates a history window of recent snapshots (newest first) to avoid single-spike false alarms.
- * Critical thresholds (e.g. RAM >= 95%, Disk < 2 GB, Network offline) trigger immediately;
+ * Critical thresholds (e.g. RAM >= 95%, Disk <= 3 GB, no non-loopback network address) trigger immediately;
  * warning thresholds require `consecutiveReadingsRequired` consecutive readings (or an explicit simulated test scenario).
  */
 export function evaluateDiagnostics(
@@ -128,8 +128,8 @@ export function evaluateDiagnostics(
       source: latest.source,
       title: 'Network connection unavailable',
       titleAr: 'انقطاع الاتصال بالشبكة',
-      whatHappened: 'No active non-loopback network interface with connectivity was detected.',
-      whatHappenedAr: 'لم يتم اكتشاف واجهة شبكة نشطة متصلة بالإنترنت.',
+      whatHappened: 'No active non-loopback network interface with an IP address was detected. Internet reachability is not measured by this check.',
+      whatHappenedAr: 'لم يُكتشف عنوان IP على واجهة شبكة خارجية نشطة. لا يقيس هذا الفحص إمكانية الوصول إلى الإنترنت.',
       evidence: `Active external interfaces count: ${latest.activeInterfaces.length}.`,
       evidenceAr: `عدد واجهات الشبكة الخارجية النشطة: ${latest.activeInterfaces.length}.`,
       possibleCause: 'Wi-Fi may be disconnected, an Ethernet cable unplugged, or DNS/adapter settings may need a reset.',
@@ -142,17 +142,17 @@ export function evaluateDiagnostics(
   }
 
   // 5. Repeated system errors check
-  if (latest.criticalErrorsCount >= 3) {
+  if (latest.criticalErrorsCount !== null && latest.criticalErrorsCount >= 3) {
     issues.push({
       category: 'system_errors',
       severity: latest.criticalErrorsCount >= 8 ? 'critical' : 'warning',
       source: latest.source,
       title: 'Repeated system error events',
       titleAr: 'تكرار أخطاء النظام المهمة',
-      whatHappened: `${latest.criticalErrorsCount} important system error events were recorded in the recent monitoring cycle.`,
-      whatHappenedAr: `تم تسجيل ${latest.criticalErrorsCount} أخطاء مهمة في النظام خلال دورة المراقبة الأخيرة.`,
-      evidence: `Event counter measured ${latest.criticalErrorsCount} error entries above baseline.`,
-      evidenceAr: `رصد عدّاد الأحداث ${latest.criticalErrorsCount} خطأً أعلى من المعدل الطبيعي.`,
+      whatHappened: `${latest.criticalErrorsCount} Critical/Error events were recorded in the Windows System log during the last 24 hours.`,
+      whatHappenedAr: `سُجل ${latest.criticalErrorsCount} من أحداث Critical/Error في سجل نظام Windows خلال آخر 24 ساعة.`,
+      evidence: `Windows System event log query counted ${latest.criticalErrorsCount} Critical/Error events in a 24-hour window.`,
+      evidenceAr: `أحصى استعلام سجل أحداث نظام Windows عدد ${latest.criticalErrorsCount} خلال نافذة 24 ساعة.`,
       possibleCause: 'A driver crash, application fault, or stalled background service may be logging recurring errors.',
       possibleCauseAr: 'قد يتسبب تعطل برنامج تشغيل أو خطأ في تطبيق أو خدمة متوقفة في تسجيل أخطاء متكررة.',
       recommendedSolution: 'Review recent system diagnostics and check startup applications safely.',
@@ -183,7 +183,7 @@ export function evaluateDiagnostics(
       possibleCauseAr: 'الشاحن غير متصل أثناء تشغيل مهام نشطة على الجهاز.',
       recommendedSolution: 'Connect your power adapter or save open work.',
       recommendedSolutionAr: 'قم بتوصيل الشاحن أو احفظ أعمالك المفتوحة.',
-      suggestedRepairId: 'inspect_cpu_startup',
+      suggestedRepairId: null,
       detectedAt: nowIso,
     });
   }

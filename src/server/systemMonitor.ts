@@ -18,12 +18,7 @@ function readCpuTimes(): CpuTimes {
   let total = 0;
   for (const cpu of cpus) {
     idle += cpu.times.idle;
-    total +=
-      cpu.times.user +
-      cpu.times.nice +
-      cpu.times.sys +
-      cpu.times.idle +
-      cpu.times.irq;
+    total += cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.idle + cpu.times.irq;
   }
   return { idle, total };
 }
@@ -31,49 +26,63 @@ function readCpuTimes(): CpuTimes {
 let prevCpuTimes: CpuTimes | null = null;
 
 interface WindowsTelemetry {
+  available: boolean;
+  error: string | null;
   batteryPresent: boolean;
   batteryPercent: number | null;
   batteryCharging: boolean | null;
-  criticalErrorsCount: number;
-  startupAppsCount: number;
+  criticalErrorsCount: number | null;
+  startupAppsCount: number | null;
   topMemoryHint: string | null;
 }
 
-async function collectWindowsTelemetry(): Promise<WindowsTelemetry> {
-  const unavailable: WindowsTelemetry = {
+function unavailableWindowsTelemetry(error: string | null): WindowsTelemetry {
+  return {
+    available: false,
+    error,
     batteryPresent: false,
     batteryPercent: null,
     batteryCharging: null,
-    criticalErrorsCount: 0,
-    startupAppsCount: 0,
+    criticalErrorsCount: null,
+    startupAppsCount: null,
     topMemoryHint: null,
   };
-  if (process.platform !== 'win32') return unavailable;
-  const script = `$b=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1 EstimatedChargeRemaining,BatteryStatus; $e=(Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2; StartTime=(Get-Date).AddHours(-24)} -ErrorAction SilentlyContinue | Measure-Object).Count; $s=(Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Measure-Object).Count; $p=Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 1; [pscustomobject]@{batteryPresent=($null -ne $b); batteryPercent=if($b){$b.EstimatedChargeRemaining}else{$null}; batteryCharging=if($b){$b.BatteryStatus -eq 2}else{$null}; criticalErrorsCount=[int]$e; startupAppsCount=[int]$s; topMemoryHint=if($p){"$($p.ProcessName) ($([math]::Round($p.WorkingSet64/1MB)) MB)"}else{$null}} | ConvertTo-Json -Compress`;
+}
+
+export function mapBatteryChargingStatus(status: unknown): boolean | null {
+  if (typeof status !== 'number' || !Number.isInteger(status)) return null;
+  if ([6, 7, 8, 9].includes(status)) return true;
+  if ([1, 3, 4, 5, 11].includes(status)) return false;
+  return null;
+}
+
+async function collectWindowsTelemetry(): Promise<WindowsTelemetry> {
+  if (process.platform !== 'win32') return unavailableWindowsTelemetry('Windows-only telemetry is unavailable on this platform.');
+  const script = `$b=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1 EstimatedChargeRemaining,BatteryStatus; $e=(Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2; StartTime=(Get-Date).AddHours(-24)} -ErrorAction Stop | Measure-Object).Count; $s=(Get-CimInstance Win32_StartupCommand -ErrorAction Stop | Measure-Object).Count; $p=Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 1; [pscustomobject]@{batteryPresent=($null -ne $b); batteryPercent=if($b){$b.EstimatedChargeRemaining}else{$null}; batteryStatus=if($b){[int]$b.BatteryStatus}else{$null}; criticalErrorsCount=[int]$e; startupAppsCount=[int]$s; topMemoryHint=if($p){"$($p.ProcessName) (PID $($p.Id), $([math]::Round($p.WorkingSet64/1MB)) MB)"}else{$null}} | ConvertTo-Json -Compress`;
   try {
-    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024 });
+    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 7000, windowsHide: true, maxBuffer: 1024 * 1024 });
     const value = JSON.parse(stdout.trim()) as Record<string, unknown>;
     return {
+      available: true,
+      error: null,
       batteryPresent: Boolean(value.batteryPresent),
-      batteryPercent: typeof value.batteryPercent === 'number' ? value.batteryPercent : null,
-      batteryCharging: typeof value.batteryCharging === 'boolean' ? value.batteryCharging : null,
-      criticalErrorsCount: Number(value.criticalErrorsCount ?? 0),
-      startupAppsCount: Number(value.startupAppsCount ?? 0),
+      batteryPercent: typeof value.batteryPercent === 'number' && Number.isFinite(value.batteryPercent) ? value.batteryPercent : null,
+      batteryCharging: mapBatteryChargingStatus(value.batteryStatus),
+      criticalErrorsCount: typeof value.criticalErrorsCount === 'number' && Number.isFinite(value.criticalErrorsCount) ? value.criticalErrorsCount : null,
+      startupAppsCount: typeof value.startupAppsCount === 'number' && Number.isFinite(value.startupAppsCount) ? value.startupAppsCount : null,
       topMemoryHint: typeof value.topMemoryHint === 'string' ? value.topMemoryHint : null,
     };
-  } catch {
-    return unavailable;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.slice(0, 180) : 'PowerShell telemetry failed.';
+    return unavailableWindowsTelemetry(detail);
   }
 }
 
 export async function measureCpuUsagePct(): Promise<number> {
   const first = prevCpuTimes ?? readCpuTimes();
-  if (!prevCpuTimes) {
-    await new Promise((resolve) => setTimeout(resolve, 120));
-  }
+  if (!prevCpuTimes) await new Promise((resolve) => setTimeout(resolve, 120));
   const second = readCpuTimes();
   prevCpuTimes = second;
-
   const idleDelta = Math.max(0, second.idle - first.idle);
   const totalDelta = Math.max(1, second.total - first.total);
   const busyPct = ((totalDelta - idleDelta) / totalDelta) * 100;
@@ -107,10 +116,7 @@ export function measureNetworkState(): { connected: boolean; interfaces: string[
       }
     }
   }
-  return {
-    connected: active.length > 0,
-    interfaces: active,
-  };
+  return { connected: active.length > 0, interfaces: active };
 }
 
 export async function collectRealSystemSnapshot(): Promise<SystemSnapshot> {
@@ -121,7 +127,6 @@ export async function collectRealSystemSnapshot(): Promise<SystemSnapshot> {
   const ramTotalGb = Number((totalMemBytes / 1024 ** 3).toFixed(2));
   const ramUsedGb = Number((usedMemBytes / 1024 ** 3).toFixed(2));
   const ramUsagePct = Number(((usedMemBytes / Math.max(1, totalMemBytes)) * 100).toFixed(1));
-
   const disk = measureDiskSpace();
   const net = measureNetworkState();
   const cpus = os.cpus();
@@ -151,5 +156,7 @@ export async function collectRealSystemSnapshot(): Promise<SystemSnapshot> {
     criticalErrorsCount: windows.criticalErrorsCount,
     startupAppsCount: windows.startupAppsCount,
     topMemoryHint: windows.topMemoryHint,
+    windowsTelemetryAvailable: windows.available,
+    windowsTelemetryError: windows.error,
   };
 }

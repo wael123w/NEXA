@@ -28,6 +28,7 @@ interface NexaStore {
   initialized: boolean;
   loading: boolean;
   error: string | null;
+  operationError: string | null;
   settings: AppSettings;
   avatars: AvatarAsset[];
   providers: AiProviderRecord[];
@@ -59,7 +60,7 @@ interface NexaStore {
     highThinking?: boolean;
   }) => Promise<void>;
   clearChatHistory: () => Promise<void>;
-  runSystemCheck: (simulatedScenario?: SimulatedScenario) => Promise<void>;
+  runSystemCheck: (simulatedScenario?: SimulatedScenario) => Promise<boolean>;
   dismissNotification: (id: string) => Promise<void>;
   executeRepair: (repairId: string, issueId: string | null, approved: boolean) => Promise<void>;
   testAiProvider: (overrides?: {
@@ -72,6 +73,7 @@ interface NexaStore {
   setSettingsOpen: (open: boolean) => void;
   openProblemDetails: (issueId?: string | null) => void;
   closeProblemDetails: () => void;
+  clearOperationError: () => void;
 }
 
 const DEFAULT_SETTINGS = AppSettingsSchema.parse({});
@@ -80,6 +82,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
   initialized: false,
   loading: true,
   error: null,
+  operationError: null,
   settings: DEFAULT_SETTINGS,
   avatars: [],
   providers: [],
@@ -150,7 +153,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
   updateSettings: async (patch) => {
     const prev = get().settings;
     const optimistic = AppSettingsSchema.parse({ ...prev, ...patch });
-    set({ settings: optimistic });
+    set({ settings: optimistic, operationError: null });
 
     try {
       const res = await fetch('/api/settings', {
@@ -162,11 +165,11 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
         throw new Error('Failed to save settings');
       }
       const data = await res.json();
-      set({ settings: AppSettingsSchema.parse(data.settings) });
+      set({ settings: AppSettingsSchema.parse(data.settings), operationError: null });
     } catch (err) {
       set({
         settings: prev,
-        error: err instanceof Error ? err.message : 'Failed to save settings',
+        operationError: err instanceof Error ? err.message : 'Failed to save settings',
       });
     }
   },
@@ -243,6 +246,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
     } catch (err) {
       set({
         chatBusy: false,
+        messages: get().messages.filter((m) => m.id !== optimisticUser.id),
         chatError: err instanceof Error ? err.message : 'Unable to reach AI provider',
         companionState: 'error',
       });
@@ -259,7 +263,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
   },
 
   runSystemCheck: async (simulatedScenario) => {
-    set({ companionState: 'thinking' });
+    set({ companionState: 'thinking', operationError: null });
     try {
       const res = await fetch('/api/system/check', {
         method: 'POST',
@@ -276,6 +280,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
         openIssues,
         activeNotifications: (data.activeNotifications ?? []) as NotificationItem[],
         companionState: openIssues.length > 0 ? 'warning' : 'happy',
+        operationError: null,
       });
 
       if (openIssues.length === 0) {
@@ -285,11 +290,13 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
           }
         }, 2500);
       }
+      return true;
     } catch (err) {
       set({
         companionState: 'error',
-        error: err instanceof Error ? err.message : 'System check failed',
+        operationError: err instanceof Error ? err.message : 'System check failed',
       });
+      return false;
     }
   },
 
@@ -373,4 +380,5 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
       lastRepairResult: null,
     }),
   closeProblemDetails: () => set({ problemDetailsOpen: false, lastRepairResult: null }),
+  clearOperationError: () => set({ operationError: null }),
 }));

@@ -12,6 +12,8 @@ export const GEMINI_MODELS = [
   'gemini-4-hydrogen',
   'gemini-4-carbon',
   'gemini-4-neon',
+  'gemini-4-argon',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
 ] as const;
 
@@ -22,12 +24,13 @@ export class GeminiProvider implements IAiProvider {
 
   private createClient(): GoogleGenAI | null {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    if (!apiKey) {
       return null;
     }
     return new GoogleGenAI({
       apiKey,
       httpOptions: {
+        timeout: 60_000,
         headers: {
           'User-Agent': 'aistudio-build',
         },

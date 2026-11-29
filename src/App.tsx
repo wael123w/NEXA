@@ -23,14 +23,47 @@ export default function App() {
   const runSystemCheck = useNexaStore((s) => s.runSystemCheck);
   const openProblemDetails = useNexaStore((s) => s.openProblemDetails);
   const error = useNexaStore((s) => s.error);
+  const operationError = useNexaStore((s) => s.operationError);
+  const clearOperationError = useNexaStore((s) => s.clearOperationError);
 
   const [checkingSystem, setCheckingSystem] = useState(false);
+  const isCompanionWindow = window.nexaDesktop?.isCompanionWindow === true;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const autostart = params.get('autostart') === '1';
     bootstrap(autostart);
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (!initialized || !window.nexaDesktop?.isElectron) return;
+    void window.nexaDesktop.setCompanionVisible(settings.showFloatingCharacter);
+  }, [initialized, settings.showFloatingCharacter]);
+
+  useEffect(() => {
+    if (!window.nexaDesktop?.isCompanionWindow) return;
+    document.documentElement.style.background = 'transparent';
+    document.body.style.background = 'transparent';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.documentElement.style.background = '';
+      document.body.style.background = '';
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!initialized || isCompanionWindow || !window.nexaDesktop?.isElectron) return;
+    const removeListener = window.nexaDesktop.onMainAction((action) => {
+      if (action === 'chat') setChatOpen(true);
+      if (action === 'settings') setSettingsOpen(true);
+      if (action === 'check') void handleCheckComputer();
+    });
+    void window.nexaDesktop.notifyRendererReady();
+    return removeListener;
+  }, [initialized, isCompanionWindow, setChatOpen, setSettingsOpen]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', settings.theme === 'dark');
@@ -59,14 +92,22 @@ export default function App() {
 
   if (!initialized) return null;
 
+  if (isCompanionWindow) {
+    return (
+      <main className="flex h-screen w-screen items-center justify-center overflow-visible bg-transparent">
+        <FloatingCompanion />
+      </main>
+    );
+  }
+
   const t = getCopy(settings.language);
   const isRtl = settings.language === 'ar';
 
   const handleCheckComputer = async (scenario?: SimulatedScenario) => {
     setCheckingSystem(true);
     try {
-      await runSystemCheck(scenario);
-      if (!scenario) {
+      const success = await runSystemCheck(scenario);
+      if (success && !scenario) {
         openProblemDetails();
       }
     } finally {
@@ -95,8 +136,14 @@ export default function App() {
       )}
 
       {/* Core Experiences */}
+      {operationError && (
+        <div role="alert" className="fixed top-4 left-1/2 z-[100] flex max-w-lg -translate-x-1/2 items-center gap-3 rounded-xl border border-red-300 bg-white px-4 py-3 text-sm text-red-800 shadow-xl dark:border-red-900 dark:bg-slate-900 dark:text-red-200">
+          <span>{operationError}</span>
+          <button type="button" onClick={clearOperationError} className="shrink-0 rounded-lg px-2 py-1 hover:bg-red-50 dark:hover:bg-red-950">×</button>
+        </div>
+      )}
       <NotificationToast />
-      <FloatingCompanion />
+      {!window.nexaDesktop?.isElectron && <FloatingCompanion />}
       <ChatWindow />
       <ProblemDetailsWindow />
       <SettingsWindow />

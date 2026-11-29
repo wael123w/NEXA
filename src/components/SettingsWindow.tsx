@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -27,6 +27,11 @@ export function SettingsWindow() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [historyCleared, setHistoryCleared] = useState(false);
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [geminiKeyConfigured, setGeminiKeyConfigured] = useState<boolean | null>(null);
+  const [savingGeminiKey, setSavingGeminiKey] = useState(false);
+  const [credentialError, setCredentialError] = useState<string | null>(null);
+  const [startupError, setStartupError] = useState<string | null>(null);
 
   // Draft AI provider fields tested before saving
   const [draftAiMode, setDraftAiMode] = useState<AiMode>(settings.aiMode);
@@ -36,6 +41,13 @@ export function SettingsWindow() {
   const [draftLocalModel, setDraftLocalModel] = useState<string>(settings.localModelName);
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!settingsOpen || !window.nexaDesktop?.isElectron) return;
+    void window.nexaDesktop.getGeminiCredentialStatus()
+      .then((result) => setGeminiKeyConfigured(result.configured))
+      .catch(() => setGeminiKeyConfigured(false));
+  }, [settingsOpen]);
 
   if (!settingsOpen) {
     return null;
@@ -62,18 +74,40 @@ export function SettingsWindow() {
   };
 
   const handleTestAndSaveAi = async () => {
-    await testAiProvider({
-      providerId: draftAiMode === 'local' ? 'local-ollama' : draftProviderId,
+    const providerId: 'local-ollama' | 'gemini-cloud' = draftAiMode === 'local' ? 'local-ollama' : draftAiMode === 'online' ? 'gemini-cloud' : draftProviderId as 'local-ollama' | 'gemini-cloud';
+    const model = providerId === 'local-ollama' ? draftLocalModel : draftModel;
+    const connected = await testAiProvider({
+      providerId,
       localEndpoint: draftLocalEndpoint,
-      model: draftAiMode === 'local' ? draftLocalModel : draftModel,
+      model,
     });
+    if (!connected) return;
     await updateSettings({
       aiMode: draftAiMode,
-      preferredProviderId: draftProviderId,
-      preferredModel: draftModel,
+      preferredProviderId: providerId,
+      preferredModel: providerId === 'local-ollama' ? 'local-ollama' : draftModel,
       localEndpoint: draftLocalEndpoint,
       localModelName: draftLocalModel,
     });
+  };
+
+  const handleSaveGeminiKey = async () => {
+    if (!window.nexaDesktop?.isElectron) {
+      setCredentialError(isRtl ? 'إدارة مفاتيح API المشفرة متاحة في تطبيق Windows فقط.' : 'Encrypted API key storage is available in the Windows app only.');
+      return;
+    }
+    setSavingGeminiKey(true);
+    setCredentialError(null);
+    try {
+      const result = await window.nexaDesktop.saveGeminiCredential(geminiApiKey.trim());
+      if (!result.ok) throw new Error(result.error ?? 'Could not save the key.');
+      setGeminiKeyConfigured(result.configured ?? false);
+      setGeminiApiKey('');
+    } catch (err) {
+      setCredentialError(err instanceof Error ? err.message : 'Could not save the key.');
+    } finally {
+      setSavingGeminiKey(false);
+    }
   };
 
   return (
@@ -138,17 +172,23 @@ export function SettingsWindow() {
                 <input
                   type="checkbox"
                   checked={settings.startWithWindows}
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const checked = e.target.checked;
-                    void updateSettings({ startWithWindows: checked });
                     if (window.nexaDesktop?.isElectron) {
-                      void window.nexaDesktop.setStartup(checked);
+                      setStartupError(null);
+                      const result = await window.nexaDesktop.setStartup(checked);
+                      if (!result.ok || result.openAtLogin !== checked) {
+                        setStartupError(isRtl ? 'تعذر تأكيد تغيير إعداد بدء التشغيل في Windows.' : 'Windows did not confirm the startup setting change.');
+                        return;
+                      }
                     }
+                    await updateSettings({ startWithWindows: checked });
                   }}
                   className="h-4 w-4 accent-sky-600"
                 />
               </label>
 
+              {startupError && <p role="alert" className="text-xs text-red-500">{startupError}</p>}
               <label className="flex items-center justify-between gap-4 cursor-pointer">
                 <div>
                   <span className="font-medium text-slate-900 dark:text-slate-100">
@@ -415,6 +455,8 @@ export function SettingsWindow() {
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
                   >
                     <option value="gemini-4-hydrogen">gemini-4-hydrogen (General)</option>
+                    <option value="gemini-4-argon">gemini-4-argon (Efficient)</option>
+                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fast)</option>
                     <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Fast)</option>
                     <option value="gemini-4-neon">gemini-4-neon (Complex)</option>
                     <option value="gemini-4-carbon">gemini-4-carbon (Deep Reasoning)</option>
@@ -448,6 +490,21 @@ export function SettingsWindow() {
                     />
                   </label>
                 </div>
+              )}
+
+              {(draftAiMode !== 'local' && draftProviderId !== 'local-ollama') && (
+                <section className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3" aria-label={isRtl ? 'مفتاح Gemini' : 'Gemini API key'}>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-medium text-slate-900 dark:text-slate-100">{isRtl ? 'مفتاح Gemini API' : 'Gemini API key'}</span>
+                    <span className="text-xs text-slate-500">{geminiKeyConfigured === null ? (isRtl ? 'جارٍ التحقق…' : 'Checking…') : geminiKeyConfigured ? (isRtl ? 'مخزن مشفراً' : 'Stored encrypted') : (isRtl ? 'غير مُعدّ' : 'Not configured')}</span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{isRtl ? 'يُشفّر باستخدام مخزن مفاتيح نظام التشغيل، ولا يُحفظ في قاعدة بيانات NEXA أو النسخ الاحتياطية.' : 'Encrypted with the operating system credential store; never saved in NEXA’s database or backups.'}</p>
+                  <div className="flex gap-2">
+                    <input type="password" autoComplete="new-password" value={geminiApiKey} onChange={(e) => setGeminiApiKey(e.target.value)} maxLength={512} placeholder={geminiKeyConfigured ? (isRtl ? 'أدخل مفتاحاً جديداً للاستبدال' : 'Enter a new key to replace it') : (isRtl ? 'الصق مفتاح API' : 'Paste API key')} className="min-w-0 flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm" />
+                    <button type="button" disabled={savingGeminiKey || (!geminiApiKey.trim() && !geminiKeyConfigured)} onClick={() => void handleSaveGeminiKey()} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{savingGeminiKey ? (isRtl ? 'جارٍ الحفظ…' : 'Saving…') : geminiApiKey.trim() ? (isRtl ? 'حفظ مشفر' : 'Save encrypted') : (isRtl ? 'إزالة المفتاح' : 'Remove key')}</button>
+                  </div>
+                  {credentialError && <p role="alert" className="text-xs text-red-500">{credentialError}</p>}
+                </section>
               )}
 
               <label className="flex items-center justify-between gap-4 cursor-pointer pt-1">

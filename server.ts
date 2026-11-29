@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import { z } from 'zod';
 import fs from 'node:fs';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -33,6 +35,54 @@ const HOST = process.env.NEXA_HOST ?? '127.0.0.1';
 const DATA_DIR = process.env.NEXA_DATA_DIR ?? path.resolve(process.cwd(), 'data');
 const DIST_DIR = process.env.NEXA_DIST_DIR ?? path.resolve(process.cwd(), 'dist');
 const isProduction = process.env.NODE_ENV === 'production';
+
+function isLoopbackHost(host: string): boolean {
+  const normalized = host.toLowerCase().replace(/^\[|\]$/g, '');
+  return normalized === 'localhost' || normalized === '::1' ||
+    (isIP(normalized) === 4 && normalized.split('.')[0] === '127');
+}
+
+function requestHost(hostHeader: string | undefined): string | null {
+  if (!hostHeader) return null;
+  try { return new URL(`http://${hostHeader}`).hostname.replace(/^\[|\]$/g, ''); }
+  catch { return null; }
+}
+
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function rateLimit(maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: () => void) => {
+    const key = `${req.ip}:${req.path}`;
+    const now = Date.now();
+    let bucket = rateBuckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      rateBuckets.set(key, bucket);
+    }
+    if (rateBuckets.size > 1000) {
+      for (const [bucketKey, value] of rateBuckets) if (value.resetAt <= now) rateBuckets.delete(bucketKey);
+    }
+    bucket.count += 1;
+    if (bucket.count > maxRequests) {
+      res.setHeader('Retry-After', String(Math.ceil((bucket.resetAt - now) / 1000)));
+      res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+      return;
+    }
+    next();
+  };
+}
+
+if (!isLoopbackHost(HOST)) {
+  throw new Error('NEXA server only supports loopback binding. Refusing non-local NEXA_HOST.');
+}
+
+process.on('message', (message: unknown) => {
+  if (!message || typeof message !== 'object') return;
+  const payload = message as { type?: unknown; key?: unknown };
+  if (payload.type === 'nexa:set-gemini-api-key' && typeof payload.key === 'string' && payload.key.length <= 512) {
+    if (payload.key) process.env.GEMINI_API_KEY = payload.key;
+    else delete process.env.GEMINI_API_KEY;
+  }
+});
 
 async function runHealthCycle(
   db: NexaDatabase,
@@ -96,8 +146,41 @@ async function runHealthCycle(
 }
 
 async function startServer() {
+  if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65535) throw new Error('NEXA_PORT must be an integer between 1024 and 65535.');
   const db = new NexaDatabase(path.join(DATA_DIR, 'nexa.sqlite'));
   const app = express();
+  const AiTestRequestSchema = z.object({
+    providerId: z.enum(['gemini-cloud', 'local-ollama']).optional(),
+    localEndpoint: z.string().trim().min(1).max(255).optional(),
+    model: z.string().trim().min(1).max(128).optional(),
+  }).strict();
+  app.use((req: Request, res: Response, next) => {
+    const host = requestHost(req.headers.host);
+    const hostPort = req.headers.host?.match(/:(\d+)$/)?.[1];
+    if (!host || !isLoopbackHost(host) || (hostPort && Number(hostPort) !== PORT)) {
+      res.status(403).json({ error: 'Requests must use the local NEXA address.' });
+      return;
+    }
+    const origin = req.get('origin');
+    if (origin) {
+      try {
+        const parsedOrigin = new URL(origin);
+        const expected = `http://${req.headers.host}`;
+        if (parsedOrigin.protocol !== 'http:' || !isLoopbackHost(parsedOrigin.hostname) || parsedOrigin.origin !== expected) {
+          res.status(403).json({ error: 'Cross-origin requests are not allowed.' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'Invalid request origin.' });
+        return;
+      }
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cache-Control', req.path.startsWith('/api/') ? 'no-store' : 'no-cache');
+    next();
+  });
   app.use(express.json({ limit: '8mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -171,15 +254,17 @@ async function startServer() {
     res.status(201).json({ avatar, settings });
   });
 
-  app.post('/api/ai/test', async (req: Request, res: Response) => {
+  app.post('/api/ai/test', rateLimit(8, 60_000), async (req: Request, res: Response) => {
     try {
+      const parsed = AiTestRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid provider test payload.' });
+        return;
+      }
       const settings = db.getSettings();
-      const overrideProviderId =
-        typeof req.body?.providerId === 'string' ? req.body.providerId : undefined;
-      const overrideEndpoint =
-        typeof req.body?.localEndpoint === 'string' ? req.body.localEndpoint : undefined;
-      const overrideModel =
-        typeof req.body?.model === 'string' ? req.body.model : undefined;
+      const overrideProviderId = parsed.data.providerId;
+      const overrideEndpoint = parsed.data.providerId === 'local-ollama' ? parsed.data.localEndpoint : undefined;
+      const overrideModel = parsed.data.model;
 
       const result = await testAiConnection(
         settings,
@@ -191,7 +276,7 @@ async function startServer() {
         result.providerId,
         result.ok ? 'available' : 'unavailable',
         result.detail,
-        overrideEndpoint,
+        result.providerId === 'local-ollama' ? overrideEndpoint : undefined,
       );
       res.json({ ...result, providers: db.listProviders() });
     } catch (err) {
@@ -199,7 +284,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ai/chat', async (req: Request, res: Response) => {
+  app.post('/api/ai/chat', rateLimit(30, 60_000), async (req: Request, res: Response) => {
     const parsed = ChatSendRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid chat payload' });
@@ -323,13 +408,7 @@ async function startServer() {
         parsed.data.approved,
       );
       let latestSnapshot = db.listSnapshots(1, 'real')[0] ?? null;
-      if (parsed.data.approved) {
-        if (parsed.data.issueId) {
-          db.dismissNotificationsForIssue(parsed.data.issueId);
-        }
-        latestSnapshot = await collectRealSystemSnapshot();
-        db.saveSnapshot(latestSnapshot);
-      }
+      if (parsed.data.approved) latestSnapshot = (await runHealthCycle(db)).snapshot;
       res.json({
         ...result,
         openIssues: db.listIssues('open'),

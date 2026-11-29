@@ -2,21 +2,21 @@ import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { getRepairById } from '../shared/repairCatalog';
 import type { RepairHistoryRecord } from '../shared/schemas';
 import type { NexaDatabase } from './db';
 import { collectRealSystemSnapshot, measureDiskSpace, measureNetworkState } from './systemMonitor';
+
+const execFileAsync = promisify(execFile);
 
 export interface SafeRepairResult {
   record: RepairHistoryRecord;
   details: Record<string, unknown>;
 }
 
-/**
- * Controlled Safe Repair Engine.
- * Executes ONLY strictly allowlisted functions matched by catalog ID.
- * Never evaluates strings, AI output, or user-provided commands as shell scripts.
- */
+/** Allowlisted, bounded repairs. Nothing executes without the explicit approval boolean. */
 export async function executeApprovedRepair(
   db: NexaDatabase,
   repairId: string,
@@ -24,9 +24,7 @@ export async function executeApprovedRepair(
   approved: boolean,
 ): Promise<SafeRepairResult> {
   const catalogItem = getRepairById(repairId);
-  if (!catalogItem) {
-    throw new Error(`Repair ID "${repairId}" is not in the allowlisted safe repair catalog.`);
-  }
+  if (!catalogItem) throw new Error(`Repair ID "${repairId}" is not in the allowlisted safe repair catalog.`);
 
   if (!approved) {
     const cancelledRecord = db.addRepairHistory({
@@ -42,119 +40,92 @@ export async function executeApprovedRepair(
 
   switch (repairId) {
     case 'inspect_memory_processes': {
-      const before = await collectRealSystemSnapshot();
-      const mem = process.memoryUsage();
-      if (typeof global.gc === 'function') {
-        global.gc();
-      }
-      const after = await collectRealSystemSnapshot();
-      const summary = `Inspected memory state (${before.ramUsedGb} GB / ${before.ramTotalGb} GB used, ${before.ramUsagePct}%) and released internal runtime buffers.`;
-      const verifiedOutcome = `Verified current RAM utilization: ${after.ramUsagePct}% (${after.ramUsedGb} GB used). Runtime heap: ${(mem.heapUsed / 1024 / 1024).toFixed(1)} MB.`;
-      if (issueId) db.resolveIssueById(issueId);
-      const record = db.addRepairHistory({
-        repairId,
-        issueId,
-        approvedByUser: true,
-        status: 'completed',
-        summary,
-        verifiedOutcome,
-      });
-      return { record, details: { beforeRamPct: before.ramUsagePct, afterRamPct: after.ramUsagePct } };
+      const snapshot = await collectRealSystemSnapshot();
+      const runtime = process.memoryUsage();
+      const summary = `Inspected real system RAM (${snapshot.ramUsedGb} GB / ${snapshot.ramTotalGb} GB, ${snapshot.ramUsagePct}%). ${snapshot.topMemoryHint ? `Highest observed Windows process: ${snapshot.topMemoryHint}.` : 'Windows process telemetry is unavailable.'}`;
+      const verifiedOutcome = `NEXA service heap: ${(runtime.heapUsed / 1024 / 1024).toFixed(1)} MB. No other application was terminated and no system memory setting was changed. The health alert remains open until a later measurement verifies recovery.`;
+      const record = db.addRepairHistory({ repairId, issueId, approvedByUser: true, status: 'completed', summary, verifiedOutcome });
+      return { record, details: { ramUsagePct: snapshot.ramUsagePct, topMemoryHint: snapshot.topMemoryHint, serviceHeapBytes: runtime.heapUsed } };
     }
 
     case 'inspect_cpu_startup': {
-      const snap = await collectRealSystemSnapshot();
-      const cpus = os.cpus().map((c, idx) => ({ core: idx, model: c.model, speedMhz: c.speed }));
-      const summary = `Audited ${cpus.length} logical CPU cores at ${snap.cpuUsagePct}% total load.`;
-      const verifiedOutcome = `Confirmed CPU telemetry is responsive (${snap.cpuUsagePct}% across ${cpus.length} cores).`;
-      if (issueId) db.resolveIssueById(issueId);
-      const record = db.addRepairHistory({
-        repairId,
-        issueId,
-        approvedByUser: true,
-        status: 'completed',
-        summary,
-        verifiedOutcome,
-      });
-      return { record, details: { cpuUsagePct: snap.cpuUsagePct, coreCount: cpus.length } };
+      const snapshot = await collectRealSystemSnapshot();
+      const cpus = os.cpus().map((cpu, index) => ({ core: index, model: cpu.model, speedMhz: cpu.speed }));
+      const startupCount = snapshot.startupAppsCount;
+      const summary = `Read actual CPU telemetry (${snapshot.cpuUsagePct}% across ${cpus.length} logical cores) and Windows startup entries (${startupCount === null ? 'unavailable' : startupCount}).`;
+      const verifiedOutcome = 'Read-only audit: no process, startup entry, registry key, or Windows setting was changed. The issue is not marked resolved by this inspection.';
+      const record = db.addRepairHistory({ repairId, issueId, approvedByUser: true, status: 'completed', summary, verifiedOutcome });
+      return { record, details: { cpuUsagePct: snapshot.cpuUsagePct, cores: cpus, startupAppsCount: startupCount, windowsTelemetryAvailable: snapshot.windowsTelemetryAvailable } };
     }
 
     case 'preview_disk_cleanup': {
-      const cacheDir = path.resolve(
-        process.env.NEXA_DATA_DIR ?? path.resolve(process.cwd(), 'data'),
-        'temp_cache',
-      );
-      fs.mkdirSync(cacheDir, { recursive: true });
-      let removedFiles = 0;
-      let freedBytes = 0;
-      const entries = fs.readdirSync(cacheDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.isFile()) {
-          const target = path.resolve(cacheDir, entry.name);
-          if (target.startsWith(cacheDir + path.sep)) {
-            const stat = fs.statSync(target);
-            freedBytes += stat.size;
-            fs.unlinkSync(target);
-            removedFiles += 1;
-          }
+      const dataRoot = path.resolve(process.env.NEXA_DATA_DIR ?? path.resolve(process.cwd(), 'data'));
+      const cacheDir = path.resolve(dataRoot, 'temp_cache');
+      const previewFiles: Array<{ name: string; sizeBytes: number; modifiedAt: string }> = [];
+      const deletedFiles: string[] = [];
+      const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      if (fs.existsSync(cacheDir)) {
+        const rootReal = fs.realpathSync(dataRoot);
+        const cacheReal = fs.realpathSync(cacheDir);
+        if (!cacheReal.startsWith(rootReal + path.sep)) throw new Error('Refusing to access a cache folder outside the NEXA data directory.');
+        for (const entry of fs.readdirSync(cacheReal, { withFileTypes: true })) {
+          if (!entry.isFile() || !/^nexa-diagnostic-[a-zA-Z0-9_-]+\.log$/.test(entry.name)) continue;
+          const file = path.join(cacheReal, entry.name);
+          const stat = fs.statSync(file);
+          if (stat.mtimeMs > cutoff) continue;
+          previewFiles.push({ name: entry.name, sizeBytes: stat.size, modifiedAt: stat.mtime.toISOString() });
+        }
+        // This allowlisted action removes only stale diagnostic logs owned by NEXA; it never enumerates user folders.
+        for (const item of previewFiles) {
+          const target = path.join(cacheReal, item.name);
+          const current = fs.lstatSync(target);
+          if (!current.isFile() || current.isSymbolicLink() || current.mtimeMs > cutoff) continue;
+          fs.unlinkSync(target);
+          deletedFiles.push(item.name);
         }
       }
       const diskAfter = measureDiskSpace();
-      const summary = `Cleaned ${removedFiles} internal temporary cache file(s) (${(freedBytes / 1024).toFixed(1)} KB reclaimed) inside app sandbox.`;
-      const verifiedOutcome = `Verified disk free space: ${diskAfter.freeGb} GB available of ${diskAfter.totalGb} GB.`;
-      if (issueId) db.resolveIssueById(issueId);
-      const record = db.addRepairHistory({
-        repairId,
-        issueId,
-        approvedByUser: true,
-        status: 'completed',
-        summary,
-        verifiedOutcome,
-      });
-      return { record, details: { removedFiles, freedBytes, diskAfter } };
+      const freedBytes = previewFiles.filter((item) => deletedFiles.includes(item.name)).reduce((total, item) => total + item.sizeBytes, 0);
+      const summary = `Removed ${deletedFiles.length} NEXA diagnostic log file(s) older than 7 days (${(freedBytes / 1024).toFixed(1)} KB). No personal files or Windows temp folders were accessed.`;
+      const verifiedOutcome = `Disk free space after the approved NEXA-only cleanup: ${diskAfter.freeGb} GB of ${diskAfter.totalGb} GB. The alert will be resolved only after a later system check confirms that its threshold is no longer breached.`;
+      const record = db.addRepairHistory({ repairId, issueId, approvedByUser: true, status: 'completed', summary, verifiedOutcome });
+      return { record, details: { deletedFiles, freedBytes, diskAfter } };
     }
 
     case 'network_connectivity_probe': {
       const net = measureNetworkState();
       let dnsOk = false;
       let resolvedHost = '';
-      try {
-        const res = await dns.lookup('example.com');
-        dnsOk = Boolean(res.address);
-        resolvedHost = res.address;
-      } catch {
-        dnsOk = false;
+      let dnsFlush: { attempted: boolean; ok: boolean; output?: string; error?: string } = { attempted: false, ok: false };
+      if (process.platform === 'win32') {
+        dnsFlush = { attempted: true, ok: false };
+        try {
+          const { stdout, stderr } = await execFileAsync('ipconfig.exe', ['/flushdns'], { timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 });
+          dnsFlush = { attempted: true, ok: true, output: `${stdout} ${stderr}`.trim().slice(0, 500) };
+        } catch (error) {
+          dnsFlush = { attempted: true, ok: false, error: error instanceof Error ? error.message.slice(0, 200) : String(error) };
+        }
       }
-      const summary = `Checked ${net.interfaces.length} active network interface(s) and verified DNS lookup capability.`;
-      const verifiedOutcome = net.connected
-        ? `Network interface active (${net.interfaces.join(', ')}); DNS ${dnsOk ? `healthy (${resolvedHost})` : 'unreachable'}.`
-        : 'No active external network interface detected.';
-      if (issueId && net.connected) db.resolveIssueById(issueId);
-      const record = db.addRepairHistory({
-        repairId,
-        issueId,
-        approvedByUser: true,
-        status: 'completed',
-        summary,
-        verifiedOutcome,
-      });
-      return { record, details: { net, dnsOk } };
+      try {
+        const result = await dns.lookup('example.com');
+        dnsOk = Boolean(result.address);
+        resolvedHost = result.address;
+      } catch { dnsOk = false; }
+      const summary = process.platform === 'win32'
+        ? `Checked ${net.interfaces.length} non-loopback interface(s), flushed the Windows DNS resolver cache after approval, and tested DNS lookup.`
+        : `Checked ${net.interfaces.length} non-loopback interface(s) and tested DNS lookup; Windows DNS cache repair is unavailable on this platform.`;
+      const verifiedOutcome = `Interface address detected: ${net.connected ? 'yes' : 'no'} (${net.interfaces.join(', ') || 'none'}). DNS lookup: ${dnsOk ? `success (${resolvedHost})` : 'failed'}. DNS cache flush: ${dnsFlush.attempted ? (dnsFlush.ok ? 'succeeded' : `failed (${dnsFlush.error ?? 'unknown error'})`) : 'not applicable'}. This does not prove full Internet reachability or resolve an unplugged network.`;
+      const record = db.addRepairHistory({ repairId, issueId, approvedByUser: true, status: dnsFlush.attempted && !dnsFlush.ok ? 'failed' : 'completed', summary, verifiedOutcome });
+      return { record, details: { network: net, dnsOk, resolvedHost, dnsFlush } };
     }
 
     case 'startup_apps_audit': {
-      const openCount = db.listIssues('open').length;
-      const summary = `Audited diagnostic event store (${openCount} open diagnostic item(s) checked).`;
-      const verifiedOutcome = 'Verified local SQLite diagnostic store integrity and event state.';
-      if (issueId) db.resolveIssueById(issueId);
-      const record = db.addRepairHistory({
-        repairId,
-        issueId,
-        approvedByUser: true,
-        status: 'completed',
-        summary,
-        verifiedOutcome,
-      });
-      return { record, details: { openCount } };
+      const snapshot = await collectRealSystemSnapshot();
+      const integrity = db.verifyIntegrity();
+      const summary = `Checked SQLite diagnostic database integrity (${integrity.result}) and read ${snapshot.criticalErrorsCount === null ? 'unavailable' : snapshot.criticalErrorsCount} Windows Critical/Error event(s) from the last 24 hours.`;
+      const verifiedOutcome = `Database quick_check: ${integrity.result}. Windows event telemetry: ${snapshot.windowsTelemetryAvailable ? 'available' : (snapshot.windowsTelemetryError ?? 'unavailable')}. No logs, startup entries, or counters were cleared. The alert remains until a later health cycle verifies recovery.`;
+      const record = db.addRepairHistory({ repairId, issueId, approvedByUser: true, status: integrity.ok ? 'completed' : 'failed', summary, verifiedOutcome });
+      return { record, details: { integrity, criticalErrorsCount: snapshot.criticalErrorsCount, windowsTelemetryAvailable: snapshot.windowsTelemetryAvailable } };
     }
 
     default:

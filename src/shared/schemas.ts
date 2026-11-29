@@ -27,10 +27,25 @@ export const AiModelIdSchema = z.enum([
   'gemini-4-hydrogen',
   'gemini-4-carbon',
   'gemini-4-neon',
+  'gemini-4-argon',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
   'local-ollama',
 ]);
 export type AiModelId = z.infer<typeof AiModelIdSchema>;
+
+const LocalEndpointSchema = z.string().trim().min(1).max(255).url().refine((value) => {
+  try {
+    const host = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    const octets = host.split('.');
+    const loopbackIpv4 = octets.length === 4 && octets[0] === '127' &&
+      octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255);
+    return ['http:', 'https:'].includes(new URL(value).protocol) &&
+      (host === 'localhost' || host === '::1' || loopbackIpv4);
+  } catch {
+    return false;
+  }
+}, 'Ollama endpoint must use localhost or a loopback IP address.');
 
 const AppSettingsBaseSchema = z.object({
   id: z.number(),
@@ -51,11 +66,11 @@ const AppSettingsBaseSchema = z.object({
   posX: z.number().int().min(0).max(8000),
   posY: z.number().int().min(0).max(8000),
   aiMode: AiModeSchema,
-  preferredProviderId: z.string(),
+  preferredProviderId: z.enum(['gemini-cloud', 'local-ollama']),
   preferredModel: AiModelIdSchema,
   highThinkingEnabled: z.boolean(),
-  localEndpoint: z.string().trim(),
-  localModelName: z.string().trim(),
+  localEndpoint: LocalEndpointSchema,
+  localModelName: z.string().trim().min(1).max(128),
   saveConversationHistory: z.boolean(),
   allowImageSharing: z.boolean(),
   allowDiagnosticSharing: z.boolean(),
@@ -87,11 +102,11 @@ export const AppSettingsSchema = z.object({
   posX: z.number().int().min(0).max(8000).default(1180),
   posY: z.number().int().min(0).max(8000).default(580),
   aiMode: AiModeSchema.default('automatic'),
-  preferredProviderId: z.string().default('gemini-cloud'),
+  preferredProviderId: z.enum(['gemini-cloud', 'local-ollama']).default('gemini-cloud'),
   preferredModel: AiModelIdSchema.default('gemini-4-hydrogen'),
   highThinkingEnabled: z.boolean().default(false),
-  localEndpoint: z.string().trim().default('http://127.0.0.1:11434'),
-  localModelName: z.string().trim().default('llama3.2:3b'),
+  localEndpoint: LocalEndpointSchema.default('http://127.0.0.1:11434'),
+  localModelName: z.string().trim().min(1).max(128).default('llama3.2:3b'),
   saveConversationHistory: z.boolean().default(true),
   allowImageSharing: z.boolean().default(true),
   allowDiagnosticSharing: z.boolean().default(false),
@@ -122,6 +137,7 @@ export const CustomAvatarUploadSchema = z.object({
   name: z.string().trim().min(1).max(40),
   dataUrl: z
     .string()
+    .max(7_000_000)
     .refine(
       (val) => /^data:image\/(png|webp|gif|jpeg);base64,[A-Za-z0-9+/=]+$/.test(val),
       'Only PNG, WebP, GIF, or JPEG images are allowed.',
@@ -159,6 +175,7 @@ export const ChatSendRequestSchema = z.object({
   message: z.string().trim().min(1).max(8000),
   imageDataUrl: z
     .string()
+    .max(7_000_000)
     .refine(
       (val) => /^data:image\/(png|webp|jpeg|gif);base64,[A-Za-z0-9+/=]+$/.test(val),
       'Invalid image format',
@@ -193,9 +210,11 @@ export const SystemSnapshotSchema = z.object({
   batteryPresent: z.boolean(),
   batteryPercent: z.number().nullable(),
   batteryCharging: z.boolean().nullable(),
-  criticalErrorsCount: z.number().int().min(0),
-  startupAppsCount: z.number().int().min(0),
+  criticalErrorsCount: z.number().int().min(0).nullable().default(null),
+  startupAppsCount: z.number().int().min(0).nullable().default(null),
   topMemoryHint: z.string().nullable().optional(),
+  windowsTelemetryAvailable: z.boolean().optional(),
+  windowsTelemetryError: z.string().nullable().optional(),
 });
 export type SystemSnapshot = z.infer<typeof SystemSnapshotSchema>;
 

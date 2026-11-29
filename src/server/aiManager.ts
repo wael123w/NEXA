@@ -157,6 +157,7 @@ export async function generateAssistantReply(params: {
           new Set([
             targetModel,
             'gemini-4-hydrogen',
+            'gemini-3.5-flash-lite',
             'gemini-3.1-flash-lite',
             'gemini-4-neon',
           ]),

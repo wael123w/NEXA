@@ -761,6 +761,12 @@ export class NexaDatabase {
     };
   }
 
+  public verifyIntegrity(): { ok: boolean; result: string } {
+    const row = this.db.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined;
+    const result = String(row?.quick_check ?? 'no result');
+    return { ok: result === 'ok', result };
+  }
+
   public close(): void {
     this.db.close();
   }
