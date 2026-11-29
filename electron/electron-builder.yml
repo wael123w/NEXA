@@ -1,0 +1,31 @@
+appId: com.nexa.desktop.companion
+productName: NEXA AI Desktop Companion
+copyright: Copyright © 2026 NEXA
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - electron/**/*
+  - server.ts
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "NEXA-Setup-${version}-${arch}.${ext}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: NEXA AI Desktop Companion
+  uninstallDisplayName: NEXA AI Desktop Companion
+portable:
+  artifactName: "NEXA-Portable-${version}-${arch}.${ext}"

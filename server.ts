@@ -1,0 +1,387 @@
+import 'dotenv/config';
+import express, { type Request, type Response } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createServer as createViteServer } from 'vite';
+import {
+  buildSimulatedSnapshot,
+  evaluateDiagnostics,
+  getThresholdsFromSettings,
+  shouldSendNotification,
+} from './src/shared/diagnostics';
+import { SAFE_REPAIR_CATALOG } from './src/shared/repairCatalog';
+import {
+  AppSettingsPatchSchema,
+  ChatSendRequestSchema,
+  CustomAvatarUploadSchema,
+  RepairExecuteRequestSchema,
+  SimulatedScenarioSchema,
+  type SystemSnapshot,
+} from './src/shared/schemas';
+import {
+  checkGeminiAvailability,
+  checkLocalOllamaAvailability,
+  generateAssistantReply,
+  testAiConnection,
+} from './src/server/aiManager';
+import { NexaDatabase } from './src/server/db';
+import { executeApprovedRepair } from './src/server/repairEngine';
+import { collectRealSystemSnapshot } from './src/server/systemMonitor';
+
+const PORT = Number(process.env.PORT ?? 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+async function runHealthCycle(
+  db: NexaDatabase,
+  options?: { simulatedScenario?: string },
+): Promise<{
+  snapshot: SystemSnapshot;
+  openIssues: ReturnType<NexaDatabase['listIssues']>;
+  activeNotifications: ReturnType<NexaDatabase['listNotifications']>;
+}> {
+  const settings = db.getSettings();
+  let snapshot: SystemSnapshot;
+
+  if (options?.simulatedScenario) {
+    const scenario = SimulatedScenarioSchema.parse(options.simulatedScenario);
+    snapshot = buildSimulatedSnapshot(scenario);
+  } else {
+    snapshot = await collectRealSystemSnapshot();
+  }
+
+  db.saveSnapshot(snapshot);
+
+  const recentSnapshots = db.listSnapshots(4, snapshot.source);
+  const thresholds = getThresholdsFromSettings(settings);
+  const detected = evaluateDiagnostics(recentSnapshots, thresholds);
+
+  const activeCategories = new Set(detected.map((d) => d.category));
+  db.resolveMissingIssues(activeCategories, snapshot.source);
+
+  const recentNotifications = db.listNotifications(false);
+  for (const item of detected) {
+    const { issue } = db.upsertOpenIssue(item);
+    const hasActiveForCategory = recentNotifications.some(
+      (n) => n.category === issue.category && !n.dismissedAt,
+    );
+    const allowNotify =
+      shouldSendNotification(
+        issue.category,
+        recentNotifications,
+        settings.notificationCooldownMinutes,
+        settings.notificationsEnabled,
+      ) ||
+      (Boolean(options?.simulatedScenario) && settings.notificationsEnabled && !hasActiveForCategory);
+    if (allowNotify) {
+      db.addNotification({
+        issueId: issue.id,
+        category: issue.category,
+        severity: issue.severity,
+        title: issue.title,
+        titleAr: issue.titleAr,
+        body: issue.whatHappened,
+        bodyAr: issue.whatHappenedAr,
+      });
+    }
+  }
+
+  return {
+    snapshot,
+    openIssues: db.listIssues('open'),
+    activeNotifications: db.listNotifications(true),
+  };
+}
+
+async function startServer() {
+  const db = new NexaDatabase();
+  const app = express();
+  app.use(express.json({ limit: '8mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, service: 'nexa-desktop-companion' });
+  });
+
+  app.get('/api/bootstrap', async (_req: Request, res: Response) => {
+    try {
+      const settings = db.getSettings();
+      const [geminiStatus, localStatus] = await Promise.all([
+        checkGeminiAvailability(),
+        checkLocalOllamaAvailability(settings.localEndpoint),
+      ]);
+      db.updateProviderStatus(
+        'gemini-cloud',
+        geminiStatus.available ? 'available' : 'unconfigured',
+        geminiStatus.detail,
+      );
+      db.updateProviderStatus(
+        'local-ollama',
+        localStatus.available ? 'available' : 'unavailable',
+        localStatus.detail,
+        settings.localEndpoint,
+      );
+
+      let snapshots = db.listSnapshots(1, 'real');
+      if (snapshots.length === 0) {
+        const initial = await collectRealSystemSnapshot();
+        db.saveSnapshot(initial);
+        snapshots = [initial];
+      }
+
+      res.json({
+        settings,
+        avatars: db.listAvatars(),
+        providers: db.listProviders(),
+        messages: db.listMessages('default', 100),
+        openIssues: db.listIssues('open'),
+        activeNotifications: db.listNotifications(true),
+        latestSnapshot: snapshots[0] ?? null,
+        repairCatalog: SAFE_REPAIR_CATALOG,
+        repairHistory: db.listRepairHistory(25),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Bootstrap failed' });
+    }
+  });
+
+  app.patch('/api/settings', (req: Request, res: Response) => {
+    const parsed = AppSettingsPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid settings update', issues: parsed.error.issues });
+      return;
+    }
+    const updated = db.updateSettings(parsed.data);
+    res.json({ settings: updated });
+  });
+
+  app.get('/api/avatars', (_req: Request, res: Response) => {
+    res.json({ avatars: db.listAvatars() });
+  });
+
+  app.post('/api/avatars', (req: Request, res: Response) => {
+    const parsed = CustomAvatarUploadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid avatar upload' });
+      return;
+    }
+    const avatar = db.saveCustomAvatar(parsed.data.name, parsed.data.dataUrl);
+    const settings = db.updateSettings({ selectedAvatarId: avatar.id, avatarMode: '2d' });
+    res.status(201).json({ avatar, settings });
+  });
+
+  app.post('/api/ai/test', async (req: Request, res: Response) => {
+    try {
+      const settings = db.getSettings();
+      const overrideProviderId =
+        typeof req.body?.providerId === 'string' ? req.body.providerId : undefined;
+      const overrideEndpoint =
+        typeof req.body?.localEndpoint === 'string' ? req.body.localEndpoint : undefined;
+      const overrideModel =
+        typeof req.body?.model === 'string' ? req.body.model : undefined;
+
+      const result = await testAiConnection(
+        settings,
+        overrideProviderId,
+        overrideEndpoint,
+        overrideModel,
+      );
+      db.updateProviderStatus(
+        result.providerId,
+        result.ok ? 'available' : 'unavailable',
+        result.detail,
+        overrideEndpoint,
+      );
+      res.json({ ...result, providers: db.listProviders() });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Connection test failed' });
+    }
+  });
+
+  app.post('/api/ai/chat', async (req: Request, res: Response) => {
+    const parsed = ChatSendRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid chat payload' });
+      return;
+    }
+
+    try {
+      const settings = db.getSettings();
+      const history = db.listMessages(parsed.data.conversationId, 30);
+      const latestSnapshot = db.listSnapshots(1)[0] ?? null;
+
+      const userMsgId = `msg_u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const userRecord = settings.saveConversationHistory
+        ? db.addMessage({
+            id: userMsgId,
+            conversationId: parsed.data.conversationId,
+            role: 'user',
+            content: parsed.data.message,
+            imageDataUrl: settings.allowImageSharing ? parsed.data.imageDataUrl ?? null : null,
+          })
+        : {
+            id: userMsgId,
+            conversationId: parsed.data.conversationId,
+            role: 'user' as const,
+            content: parsed.data.message,
+            imageDataUrl: settings.allowImageSharing ? parsed.data.imageDataUrl ?? null : null,
+            createdAt: new Date().toISOString(),
+          };
+
+      const reply = await generateAssistantReply({
+        settings,
+        history,
+        userMessage: parsed.data.message,
+        imageDataUrl: settings.allowImageSharing ? parsed.data.imageDataUrl : undefined,
+        highThinking: parsed.data.highThinking,
+        language: parsed.data.language,
+        latestSnapshot,
+      });
+
+      const assistantMsgId = `msg_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const assistantRecord = settings.saveConversationHistory
+        ? db.addMessage({
+            id: assistantMsgId,
+            conversationId: parsed.data.conversationId,
+            role: 'assistant',
+            content: reply.text,
+            providerUsed: reply.providerUsed,
+            modelUsed: reply.modelUsed,
+            thinkingLevel: reply.thinkingLevel,
+          })
+        : {
+            id: assistantMsgId,
+            conversationId: parsed.data.conversationId,
+            role: 'assistant' as const,
+            content: reply.text,
+            providerUsed: reply.providerUsed,
+            modelUsed: reply.modelUsed,
+            thinkingLevel: reply.thinkingLevel,
+            createdAt: new Date().toISOString(),
+          };
+
+      res.json({
+        userMessage: userRecord,
+        assistantMessage: assistantRecord,
+        fallbackNotice: reply.fallbackNotice,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI request failed';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/chat/history', (_req: Request, res: Response) => {
+    db.clearMessages('default');
+    res.json({ ok: true });
+  });
+
+  app.post('/api/system/check', async (req: Request, res: Response) => {
+    try {
+      const simulatedScenario =
+        typeof req.body?.simulatedScenario === 'string' ? req.body.simulatedScenario : undefined;
+      const result = await runHealthCycle(db, { simulatedScenario });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'System check failed' });
+    }
+  });
+
+  app.post('/api/notifications/:id/dismiss', (req: Request, res: Response) => {
+    const id = String(req.params.id ?? '');
+    if (!id) {
+      res.status(400).json({ error: 'Missing notification ID' });
+      return;
+    }
+    db.dismissNotification(id);
+    res.json({ activeNotifications: db.listNotifications(true) });
+  });
+
+  app.post('/api/repairs/execute', async (req: Request, res: Response) => {
+    const parsed = RepairExecuteRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid repair request' });
+      return;
+    }
+    try {
+      const result = await executeApprovedRepair(
+        db,
+        parsed.data.repairId,
+        parsed.data.issueId ?? null,
+        parsed.data.approved,
+      );
+      let latestSnapshot = db.listSnapshots(1, 'real')[0] ?? null;
+      if (parsed.data.approved) {
+        if (parsed.data.issueId) {
+          db.dismissNotificationsForIssue(parsed.data.issueId);
+        }
+        latestSnapshot = await collectRealSystemSnapshot();
+        db.saveSnapshot(latestSnapshot);
+      }
+      res.json({
+        ...result,
+        openIssues: db.listIssues('open'),
+        activeNotifications: db.listNotifications(true),
+        latestSnapshot,
+        repairHistory: db.listRepairHistory(25),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Repair failed' });
+    }
+  });
+
+  app.get('/api/backup/export', (_req: Request, res: Response) => {
+    const backup = db.exportBackup();
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', 'attachment; filename="nexa-backup.json"');
+    res.send(JSON.stringify(backup, null, 2));
+  });
+
+  // Frontend serving (Vite middleware in dev, static dist/ in prod)
+  if (isProduction) {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*splat', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  // Lightweight background system health interval (respects configured interval)
+  let monitorTimer: NodeJS.Timeout | null = null;
+  const scheduleMonitor = () => {
+    const intervalMs = Math.max(15000, db.getSettings().monitoringIntervalSeconds * 1000);
+    monitorTimer = setTimeout(async () => {
+      try {
+        await runHealthCycle(db);
+      } catch {
+        // Non-fatal background check error
+      }
+      scheduleMonitor();
+    }, intervalMs);
+    monitorTimer.unref();
+  };
+  scheduleMonitor();
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`NEXA server listening on http://0.0.0.0:${PORT}`);
+  });
+
+  const shutdown = () => {
+    if (monitorTimer) clearTimeout(monitorTimer);
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start NEXA server:', err);
+  process.exit(1);
+});
