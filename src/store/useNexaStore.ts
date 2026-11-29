@@ -1,6 +1,12 @@
 import { create } from 'zustand';
+import { z } from 'zod';
 import {
+  AiProviderRecordSchema,
   AppSettingsSchema,
+  DiagnosticIssueSchema,
+  NotificationItemSchema,
+  RepairHistoryRecordSchema,
+  SystemSnapshotSchema,
   type AiProviderRecord,
   type AppSettings,
   type AppSettingsPatch,
@@ -36,6 +42,12 @@ interface NexaStore {
   openIssues: DiagnosticIssue[];
   activeNotifications: NotificationItem[];
   latestSnapshot: SystemSnapshot | null;
+  latestRealSnapshot: SystemSnapshot | null;
+  realSnapshots: SystemSnapshot[];
+  recentIssues: DiagnosticIssue[];
+  notificationHistory: NotificationItem[];
+  dashboardRefreshing: boolean;
+  dashboardError: string | null;
   repairCatalog: RepairCatalogItem[];
   repairHistory: RepairHistoryRecord[];
   companionState: CompanionState;
@@ -52,6 +64,7 @@ interface NexaStore {
   } | null;
 
   bootstrap: (autostart?: boolean) => Promise<void>;
+  refreshDashboard: () => Promise<void>;
   updateSettings: (patch: AppSettingsPatch) => Promise<void>;
   uploadCustomAvatar: (name: string, dataUrl: string) => Promise<void>;
   sendChatMessage: (payload: {
@@ -77,6 +90,22 @@ interface NexaStore {
 }
 
 const DEFAULT_SETTINGS = AppSettingsSchema.parse({});
+const RealSnapshotSchema = SystemSnapshotSchema.refine((snapshot) => snapshot.source === 'real');
+const RealIssueSchema = DiagnosticIssueSchema.refine((issue) => issue.source === 'real');
+const DashboardResponseSchema = z.object({
+  realSnapshots: RealSnapshotSchema.array().default([]),
+  latestRealSnapshot: RealSnapshotSchema.nullable().optional(),
+  recentIssues: RealIssueSchema.array().default([]),
+  openIssues: DiagnosticIssueSchema.array().default([]),
+  notificationHistory: NotificationItemSchema.array().default([]),
+  activeNotifications: NotificationItemSchema.array().default([]),
+  providers: AiProviderRecordSchema.array().default([]),
+  repairHistory: RepairHistoryRecordSchema.array().default([]),
+});
+
+// One polling request at a time. A completed mutation invalidates any older GET.
+let dashboardRefreshPromise: Promise<void> | null = null;
+let dashboardRevision = 0;
 
 export const useNexaStore = create<NexaStore>((set, get) => ({
   initialized: false,
@@ -90,6 +119,12 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
   openIssues: [],
   activeNotifications: [],
   latestSnapshot: null,
+  latestRealSnapshot: null,
+  realSnapshots: [],
+  recentIssues: [],
+  notificationHistory: [],
+  dashboardRefreshing: false,
+  dashboardError: null,
   repairCatalog: [],
   repairHistory: [],
   companionState: 'idle',
@@ -104,6 +139,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
   lastRepairResult: null,
 
   bootstrap: async (autostart = false) => {
+    dashboardRevision += 1;
     set({ loading: true, error: null });
     try {
       const res = await fetch('/api/bootstrap');
@@ -126,7 +162,14 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
         }
       }
 
-      const openIssues = (data.openIssues ?? []) as DiagnosticIssue[];
+      const openIssues = DiagnosticIssueSchema.array().parse(data.openIssues ?? []);
+      const realSnapshots = RealSnapshotSchema.array().parse(data.realSnapshots ?? []);
+      const latestRealSnapshot = RealSnapshotSchema.nullable().parse(
+        data.latestRealSnapshot ?? realSnapshots.at(-1) ?? null,
+      );
+      const recentIssues = RealIssueSchema.array().parse(data.recentIssues ?? []);
+      const notificationHistory = NotificationItemSchema.array().parse(data.notificationHistory ?? []);
+      dashboardRevision += 1;
       set({
         initialized: true,
         loading: false,
@@ -135,8 +178,13 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
         providers: data.providers ?? [],
         messages: data.messages ?? [],
         openIssues,
-        activeNotifications: data.activeNotifications ?? [],
-        latestSnapshot: data.latestSnapshot ?? null,
+        activeNotifications: NotificationItemSchema.array().parse(data.activeNotifications ?? []),
+        latestSnapshot: SystemSnapshotSchema.nullable().parse(data.latestSnapshot ?? null),
+        latestRealSnapshot,
+        realSnapshots,
+        recentIssues,
+        notificationHistory,
+        dashboardError: null,
         repairCatalog: data.repairCatalog ?? [],
         repairHistory: data.repairHistory ?? [],
         companionState: openIssues.length > 0 ? 'warning' : 'idle',
@@ -148,6 +196,60 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
         error: err instanceof Error ? err.message : 'Failed to initialize NEXA',
       });
     }
+  },
+
+  refreshDashboard: () => {
+    if (dashboardRefreshPromise) return dashboardRefreshPromise;
+    set({ dashboardRefreshing: true, dashboardError: null });
+    dashboardRefreshPromise = (async () => {
+      try {
+        let revision: number;
+        let data: z.infer<typeof DashboardResponseSchema>;
+        do {
+          revision = dashboardRevision;
+          const res = await fetch('/api/system/dashboard');
+          if (!res.ok) throw new Error(`Dashboard refresh failed (${res.status})`);
+          data = DashboardResponseSchema.parse(await res.json());
+          // A check, dismissal, repair or provider test finished while this GET was in flight.
+        } while (revision !== dashboardRevision);
+
+        set((state) => {
+          const openIssues = data.openIssues;
+          const realIssueIds = new Set([...data.recentIssues, ...openIssues.filter((issue) => issue.source === 'real')]
+            .map((issue) => issue.id));
+          const latestRealSnapshot = data.latestRealSnapshot ?? data.realSnapshots.at(-1) ?? null;
+          const selectedIssue = state.openIssues.find((issue) => issue.id === state.selectedIssueId)
+            ?? state.openIssues[0];
+          const simulatedDetailsOpen = state.problemDetailsOpen && selectedIssue?.source === 'simulated';
+          return {
+            realSnapshots: data.realSnapshots,
+            latestRealSnapshot,
+            recentIssues: data.recentIssues,
+            notificationHistory: data.notificationHistory.filter((notification) => realIssueIds.has(notification.issueId)),
+            openIssues,
+            activeNotifications: data.activeNotifications,
+            providers: data.providers,
+            repairHistory: data.repairHistory,
+            dashboardError: null,
+            // Preserve both open simulated details and a just-run simulation before details open.
+            latestSnapshot: simulatedDetailsOpen || state.latestSnapshot?.source === 'simulated'
+              ? state.latestSnapshot
+              : latestRealSnapshot,
+            // Do not interrupt chat/check/repair animations during background polling.
+            companionState: ['idle', 'warning'].includes(state.companionState)
+              ? (openIssues.length > 0 ? 'warning' : 'idle')
+              : state.companionState,
+          };
+        });
+      } catch (err) {
+        // Keep the last successful cached data; polling errors never reject callers.
+        set({ dashboardError: err instanceof Error ? err.message : 'Dashboard refresh failed' });
+      } finally {
+        dashboardRefreshPromise = null;
+        set({ dashboardRefreshing: false });
+      }
+    })();
+    return dashboardRefreshPromise;
   },
 
   updateSettings: async (patch) => {
@@ -263,6 +365,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
   },
 
   runSystemCheck: async (simulatedScenario) => {
+    dashboardRevision += 1;
     set({ companionState: 'thinking', operationError: null });
     try {
       const res = await fetch('/api/system/check', {
@@ -274,14 +377,24 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
       if (!res.ok) {
         throw new Error(data.error ?? 'System check failed');
       }
-      const openIssues = (data.openIssues ?? []) as DiagnosticIssue[];
+      const snapshot = SystemSnapshotSchema.parse(data.snapshot);
+      const openIssues = DiagnosticIssueSchema.array().parse(data.openIssues ?? []);
+      const activeNotifications = NotificationItemSchema.array().parse(data.activeNotifications ?? []);
+      const current = get();
+      const sameSourceIssues = openIssues.filter((issue) => issue.source === snapshot.source);
+      const selectedIssueId = sameSourceIssues.find((issue) => issue.id === current.selectedIssueId)?.id
+        ?? sameSourceIssues[0]?.id ?? null;
+      dashboardRevision += 1;
       set({
-        latestSnapshot: data.snapshot as SystemSnapshot,
+        latestSnapshot: snapshot,
+        ...(snapshot.source === 'real' ? { latestRealSnapshot: snapshot } : {}),
+        ...(current.problemDetailsOpen ? { selectedIssueId } : {}),
         openIssues,
-        activeNotifications: (data.activeNotifications ?? []) as NotificationItem[],
+        activeNotifications,
         companionState: openIssues.length > 0 ? 'warning' : 'happy',
         operationError: null,
       });
+      await get().refreshDashboard();
 
       if (openIssues.length === 0) {
         setTimeout(() => {
@@ -306,7 +419,9 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
     });
     if (res.ok) {
       const data = await res.json();
+      dashboardRevision += 1;
       set({ activeNotifications: data.activeNotifications ?? [] });
+      await get().refreshDashboard();
       return;
     }
     throw new Error(`Failed to dismiss notification (${res.status})`);
@@ -325,6 +440,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
       throw new Error(data.error ?? 'Repair execution failed');
     }
     const openIssues = (data.openIssues ?? []) as DiagnosticIssue[];
+    dashboardRevision += 1;
     set((s) => ({
       openIssues,
       activeNotifications: (data.activeNotifications ?? s.activeNotifications) as NotificationItem[],
@@ -333,6 +449,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
       lastRepairResult: { record: data.record as RepairHistoryRecord },
       companionState: openIssues.length > 0 ? 'warning' : 'happy',
     }));
+    await get().refreshDashboard();
   },
 
   testAiProvider: async (overrides) => {
@@ -346,6 +463,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
         body: JSON.stringify(overrides ?? {}),
       });
       const data = await res.json();
+      dashboardRevision += 1;
       set({
         providers: data.providers ?? get().providers,
         connectionTest: {

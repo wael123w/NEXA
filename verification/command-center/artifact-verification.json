@@ -1,0 +1,13 @@
+{
+  "artifact": "NEXA-Command-Center-1.0.0-x64.exe",
+  "bytes": 130647620,
+  "sha256": "2915e70ec1365efa27078fa30c542c513322efd7490e3de3c32fa7da6ebbfdcd",
+  "old_codecraft_sha256": "2eea364d96170e6386da296ed6e88b46d2c73c04a7ad69e7b616a9d86692ee9c",
+  "new_design_binary_distinct_from_old": true,
+  "package_verified": "app.asar contains command-center, metric components, /api/system/dashboard client and server",
+  "embedded_app_architecture": "PE32+ x86-64; portable bootstrap is 32-bit NSIS",
+  "code_signed": false,
+  "executed_on_windows": false,
+  "verification_platform": "Linux ARM64 Manus Sandbox",
+  "build_command": "npm run build:electron && electron-builder --config electron/electron-builder.yml --win portable --x64 (native NSIS override)"
+}

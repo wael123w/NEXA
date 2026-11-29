@@ -541,21 +541,20 @@ export class NexaDatabase {
     issue: Omit<DiagnosticIssue, 'id' | 'resolvedAt' | 'status'>,
   ): { issue: DiagnosticIssue; isNew: boolean } {
     const existing = this.db
-      .prepare('SELECT id, detected_at FROM diagnostic_issues WHERE category = ? AND status = ? LIMIT 1')
-      .get(issue.category, 'open') as { id: string; detected_at: string } | undefined;
+      .prepare('SELECT id, detected_at FROM diagnostic_issues WHERE category = ? AND source = ? AND status = ? LIMIT 1')
+      .get(issue.category, issue.source, 'open') as { id: string; detected_at: string } | undefined;
 
     if (existing) {
       this.db
         .prepare(
           `UPDATE diagnostic_issues
-           SET severity = ?, source = ?, title = ?, title_ar = ?, what_happened = ?, what_happened_ar = ?,
+           SET severity = ?, title = ?, title_ar = ?, what_happened = ?, what_happened_ar = ?,
                evidence = ?, evidence_ar = ?, possible_cause = ?, possible_cause_ar = ?,
                recommended_solution = ?, recommended_solution_ar = ?, suggested_repair_id = ?
            WHERE id = ?`,
         )
         .run(
           issue.severity,
-          issue.source,
           issue.title,
           issue.titleAr,
           issue.whatHappened,

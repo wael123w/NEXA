@@ -30,6 +30,7 @@ import {
 import { NexaDatabase } from './src/server/db';
 import { executeApprovedRepair } from './src/server/repairEngine';
 import { collectRealSystemSnapshot } from './src/server/systemMonitor';
+import { readDashboardData } from './src/server/dashboardData';
 
 const PORT = Number(process.env.NEXA_PORT ?? process.env.PORT ?? 3000);
 const HOST = process.env.NEXA_HOST ?? '127.0.0.1';
@@ -219,12 +220,13 @@ async function startServer() {
 
       let snapshots = db.listSnapshots(1, 'real');
       if (snapshots.length === 0) {
-        const initial = await collectRealSystemSnapshot();
-        db.saveSnapshot(initial);
-        snapshots = [initial];
+        const initial = await runHealthCycle(db);
+        snapshots = [initial.snapshot];
       }
 
+      const dashboard = readDashboardData(db);
       res.json({
+        ...dashboard,
         settings,
         avatars: db.listAvatars(),
         providers: db.listProviders(),
@@ -237,6 +239,15 @@ async function startServer() {
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Bootstrap failed' });
+    }
+  });
+
+  app.get('/api/system/dashboard', (_req: Request, res: Response) => {
+    try {
+      // Polling is read-only: use persisted measurements and provider statuses.
+      res.json(readDashboardData(db));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Dashboard refresh failed' });
     }
   });
 

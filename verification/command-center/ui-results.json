@@ -1,0 +1,40 @@
+{
+  "checks": [
+    "3D companion uses a real WebGL canvas",
+    "Five metric cards map to real API readings; unavailable battery and AI setup are honest",
+    "Desktop layout has no horizontal overflow",
+    "Sidebar navigation scrolls to real sections",
+    "Refresh fetches cached real dashboard data",
+    "Quick chat and sidebar assistant open the existing chat window",
+    "Header settings and provider status open real settings",
+    "Direct chat reaches existing endpoint; missing credentials show error and preserve message",
+    "Direct check command executes a real check, not an AI placeholder",
+    "Health, scan and Windows-diagnostic actions use real system checks/details",
+    "Real low-disk threshold alert, details, dismissal and resolution use actual measured disk data",
+    "Simulated high-RAM scenario is labelled and never pollutes real chart history",
+    "Real check after simulation does not display an unrelated simulated issue",
+    "Activity tabs switch between actual alert and diagnostic histories",
+    "Arabic RTL updates text, direction and layout without overflow",
+    "Light mode uses saved theme and a real alternate palette",
+    "English LTR restores after language switch",
+    "800px, 480px and 390px layouts keep controls visible without horizontal overflow",
+    "Default 1280×820 Electron viewport renders the full responsive dashboard",
+    "No unhandled JavaScript errors or unexpected failed HTTP requests"
+  ],
+  "screenshots": [
+    "screenshots/01-english-dark.png",
+    "screenshots/07-real-diagnostic-details.png",
+    "screenshots/08-real-alert-history.png",
+    "screenshots/02-arabic-dark.png",
+    "screenshots/03-arabic-light.png",
+    "screenshots/04-english-light.png",
+    "screenshots/05-responsive-800.png",
+    "screenshots/05-responsive-480.png",
+    "screenshots/05-responsive-390.png",
+    "screenshots/06-electron-size-1280.png",
+    "screenshots/09-responsive-metrics-viewport.png"
+  ],
+  "page_errors": [],
+  "unexpected_requests": [],
+  "screenshot_render_note": "Responsive full-page screenshots repainted with expanded height to avoid Chromium/SwiftShader off-screen backdrop-filter capture artifacts. Each metric was separately verified inside the original viewport."
+}

@@ -97,3 +97,108 @@ test('SQLite database runs migrations, persists settings/messages, and enforces 
     db.close();
   }
 });
+
+function lowDiskIssue(source: 'real' | 'simulated') {
+  return {
+    category: 'low_disk' as const,
+    severity: 'warning' as const,
+    source,
+    title: `${source} low disk space`,
+    titleAr: 'مساحة القرص منخفضة',
+    whatHappened: `${source} disk space fell below threshold.`,
+    whatHappenedAr: 'انخفضت مساحة القرص عن الحد المسموح.',
+    evidence: `${source} disk has 5% free space.`,
+    evidenceAr: 'المساحة المتاحة على القرص 5%.',
+    possibleCause: 'Large files.',
+    possibleCauseAr: 'ملفات كبيرة.',
+    recommendedSolution: 'Review disk usage.',
+    recommendedSolutionAr: 'راجع استخدام القرص.',
+    suggestedRepairId: null,
+    detectedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+for (const firstSource of ['real', 'simulated'] as const) {
+  test(`same-category issues retain independent identities and notifications (${firstSource} first)`, () => {
+    const db = new NexaDatabase(':memory:');
+    try {
+      const secondSource = firstSource === 'real' ? 'simulated' : 'real';
+      const first = db.upsertOpenIssue(lowDiskIssue(firstSource));
+      const notification = db.addNotification({
+        issueId: first.issue.id,
+        category: first.issue.category,
+        severity: first.issue.severity,
+        title: first.issue.title,
+        titleAr: first.issue.titleAr,
+        body: first.issue.whatHappened,
+        bodyAr: first.issue.whatHappenedAr,
+      });
+      const second = db.upsertOpenIssue(lowDiskIssue(secondSource));
+
+      assert.equal(first.isNew, true);
+      assert.equal(second.isNew, true);
+      assert.notEqual(first.issue.id, second.issue.id);
+      assert.equal(db.listIssues('open').length, 2);
+      assert.deepEqual(db.listIssues().find((issue) => issue.id === first.issue.id), first.issue);
+
+      for (const original of [first.issue, second.issue]) {
+        const updated = db.upsertOpenIssue({
+          ...lowDiskIssue(original.source),
+          evidence: `${original.source} disk has 3% free space.`,
+          detectedAt: '2026-01-02T00:00:00.000Z',
+        });
+        assert.equal(updated.isNew, false);
+        assert.equal(updated.issue.id, original.id);
+        assert.equal(updated.issue.source, original.source);
+        assert.equal(updated.issue.detectedAt, original.detectedAt);
+        assert.deepEqual(db.listIssues().find((issue) => issue.id === original.id), updated.issue);
+      }
+
+      const issues = db.listIssues('open');
+      const realIssues = issues.filter((issue) => issue.source === 'real');
+      assert.equal(realIssues.length, 1);
+      assert.equal(realIssues[0].id, firstSource === 'real' ? first.issue.id : second.issue.id);
+      assert.equal(realIssues[0].evidence, 'real disk has 3% free space.');
+      const storedNotification = db.listNotifications(true).find((item) => item.id === notification.id);
+      assert.deepEqual(storedNotification, notification);
+      assert.equal(issues.find((issue) => issue.id === storedNotification?.issueId)?.source, firstSource);
+    } finally {
+      db.close();
+    }
+  });
+}
+
+for (const sourceToResolve of ['real', 'simulated'] as const) {
+  test(`resolving missing ${sourceToResolve} issues leaves the other source and notification open`, () => {
+    const db = new NexaDatabase(':memory:');
+    try {
+      const issues = (['real', 'simulated'] as const).map((source) => db.upsertOpenIssue(lowDiskIssue(source)).issue);
+      const notifications = issues.map((issue) => db.addNotification({
+        issueId: issue.id,
+        category: issue.category,
+        severity: issue.severity,
+        title: issue.title,
+        titleAr: issue.titleAr,
+        body: issue.whatHappened,
+        bodyAr: issue.whatHappenedAr,
+      }));
+      db.resolveMissingIssues(new Set(['low_disk']), sourceToResolve);
+      assert.equal(db.listIssues('open').length, 2);
+      assert.equal(db.listNotifications(true).length, 2);
+
+      db.resolveMissingIssues(new Set(), sourceToResolve);
+      const resolved = issues.find((issue) => issue.source === sourceToResolve)!;
+      const untouched = issues.find((issue) => issue.source !== sourceToResolve)!;
+      assert.deepEqual(db.listIssues('open'), [untouched]);
+      assert.equal(db.listIssues('resolved')[0].id, resolved.id);
+      assert.equal(db.listIssues('resolved')[0].source, sourceToResolve);
+      assert.ok(db.listIssues('resolved')[0].resolvedAt);
+      const untouchedNotification = notifications.find((item) => item.issueId === untouched.id)!;
+      assert.deepEqual(db.listNotifications(true), [untouchedNotification]);
+      assert.ok(db.listNotifications().find((item) => item.issueId === resolved.id)?.dismissedAt);
+      assert.equal(db.listIssues().find((issue) => issue.id === untouchedNotification.issueId)?.source, untouched.source);
+    } finally {
+      db.close();
+    }
+  });
+}

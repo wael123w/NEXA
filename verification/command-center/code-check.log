@@ -1,0 +1,278 @@
+
+> nexa-ai-desktop-companion@1.0.0 check
+> npm run lint && npm test && npm run build
+
+
+> nexa-ai-desktop-companion@1.0.0 lint
+> tsc --noEmit && tsc --noEmit -p electron/tsconfig.electron.json
+
+
+> nexa-ai-desktop-companion@1.0.0 test
+> tsx --test src/shared/*.test.ts src/server/*.test.ts src/server/providers/*.test.ts
+
+TAP version 13
+# Subtest: AI Provider Manager registers unified Gemini, CodeCraft, and Ollama providers
+ok 1 - AI Provider Manager registers unified Gemini, CodeCraft, and Ollama providers
+  ---
+  duration_ms: 28.827255
+  type: 'test'
+  ...
+# Subtest: Local Ollama URL validation blocks remote SSRF hosts and accepts loopback forms
+ok 2 - Local Ollama URL validation blocks remote SSRF hosts and accepts loopback forms
+  ---
+  duration_ms: 1.782453
+  type: 'test'
+  ...
+# Subtest: testAiConnection reports unavailable cleanly when local provider is unreachable
+ok 3 - testAiConnection reports unavailable cleanly when local provider is unreachable
+  ---
+  duration_ms: 10.645363
+  type: 'test'
+  ...
+# Subtest: Ollama connection test rejects a selected model that is not installed
+ok 4 - Ollama connection test rejects a selected model that is not installed
+  ---
+  duration_ms: 30.162179
+  type: 'test'
+  ...
+# Subtest: Ollama connection test performs a generation using the selected installed model
+ok 5 - Ollama connection test performs a generation using the selected installed model
+  ---
+  duration_ms: 25.557547
+  type: 'test'
+  ...
+# (node:8141) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: dashboard keeps only the newest 30 real snapshots, chronologically ascending without changing inputs
+ok 6 - dashboard keeps only the newest 30 real snapshots, chronologically ascending without changing inputs
+  ---
+  duration_ms: 13.484371
+  type: 'test'
+  ...
+# Subtest: dashboard groups notifications by exact real issue ID, retains dismissed history and sorts newest first
+ok 7 - dashboard groups notifications by exact real issue ID, retains dismissed history and sorts newest first
+  ---
+  duration_ms: 2.538117
+  type: 'test'
+  ...
+# Subtest: separately queried older open real issues allow real active notifications beyond the recent-issue window
+ok 8 - separately queried older open real issues allow real active notifications beyond the recent-issue window
+  ---
+  duration_ms: 13.917279
+  type: 'test'
+  ...
+# Subtest: missing histories and simulated-only records remain empty rather than generating measurements
+ok 9 - missing histories and simulated-only records remain empty rather than generating measurements
+  ---
+  duration_ms: 0.492345
+  type: 'test'
+  ...
+# Subtest: dashboard reads persisted DB snapshots and dismissed notifications without adding data or checking providers
+ok 10 - dashboard reads persisted DB snapshots and dismissed notifications without adding data or checking providers
+  ---
+  duration_ms: 4.686419
+  type: 'test'
+  ...
+# Subtest: store refresh preserves an open simulated details snapshot and real-only dashboard history
+ok 11 - store refresh preserves an open simulated details snapshot and real-only dashboard history
+  ---
+  duration_ms: 91.70798
+  type: 'test'
+  ...
+# Subtest: store refresh coalesces callers, catches its own errors and keeps prior cached data on invalid responses
+ok 12 - store refresh coalesces callers, catches its own errors and keeps prior cached data on invalid responses
+  ---
+  duration_ms: 3.708196
+  type: 'test'
+  ...
+# Subtest: successful simulated system check refreshes real dashboard caches without replacing the simulated check snapshot
+ok 13 - successful simulated system check refreshes real dashboard caches without replacing the simulated check snapshot
+  ---
+  duration_ms: 2.5302
+  type: 'test'
+  ...
+# Subtest: a dashboard GET that overlaps a successful system check retries instead of replacing newer caches with stale data
+ok 14 - a dashboard GET that overlaps a successful system check retries instead of replacing newer caches with stale data
+  ---
+  duration_ms: 25.24512
+  type: 'test'
+  ...
+# Subtest: a successful system check remains successful when its dashboard refresh fails
+ok 15 - a successful system check remains successful when its dashboard refresh fails
+  ---
+  duration_ms: 2.427162
+  type: 'test'
+  ...
+# Subtest: a real rescan of an open clean-result dialog selects a newly detected real issue, never a simulation
+ok 16 - a real rescan of an open clean-result dialog selects a newly detected real issue, never a simulation
+  ---
+  duration_ms: 1.982562
+  type: 'test'
+  ...
+# (node:8147) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: SQLite database runs migrations, persists settings/messages, and enforces repair approval
+ok 17 - SQLite database runs migrations, persists settings/messages, and enforces repair approval
+  ---
+  duration_ms: 142.264769
+  type: 'test'
+  ...
+# Subtest: same-category issues retain independent identities and notifications (real first)
+ok 18 - same-category issues retain independent identities and notifications (real first)
+  ---
+  duration_ms: 4.391895
+  type: 'test'
+  ...
+# Subtest: same-category issues retain independent identities and notifications (simulated first)
+ok 19 - same-category issues retain independent identities and notifications (simulated first)
+  ---
+  duration_ms: 2.503279
+  type: 'test'
+  ...
+# Subtest: resolving missing real issues leaves the other source and notification open
+ok 20 - resolving missing real issues leaves the other source and notification open
+  ---
+  duration_ms: 2.89056
+  type: 'test'
+  ...
+# Subtest: resolving missing simulated issues leaves the other source and notification open
+ok 21 - resolving missing simulated issues leaves the other source and notification open
+  ---
+  duration_ms: 2.663357
+  type: 'test'
+  ...
+# Subtest: CodeCraft uses bearer authentication, OpenAI-compatible models and chat endpoints
+ok 22 - CodeCraft uses bearer authentication, OpenAI-compatible models and chat endpoints
+  ---
+  duration_ms: 80.440625
+  type: 'test'
+  ...
+# Subtest: CodeCraft provider reports missing credentials without making a network request
+ok 23 - CodeCraft provider reports missing credentials without making a network request
+  ---
+  duration_ms: 0.529726
+  type: 'test'
+  ...
+# (node:8154) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: cancelled cleanup does not create directories or modify files
+ok 24 - cancelled cleanup does not create directories or modify files
+  ---
+  duration_ms: 12.466765
+  type: 'test'
+  ...
+# Subtest: approved cleanup deletes only stale allowlisted NEXA logs
+ok 25 - approved cleanup deletes only stale allowlisted NEXA logs
+  ---
+  duration_ms: 17.705268
+  type: 'test'
+  ...
+# Subtest: maps documented Win32_Battery charging and discharging states
+ok 26 - maps documented Win32_Battery charging and discharging states
+  ---
+  duration_ms: 1.048703
+  type: 'test'
+  ...
+# Subtest: keeps undefined and unknown battery states unknown
+ok 27 - keeps undefined and unknown battery states unknown
+  ---
+  duration_ms: 0.251095
+  type: 'test'
+  ...
+# Subtest: dashboard metric history excludes simulated samples and sorts real captured times
+ok 28 - dashboard metric history excludes simulated samples and sorts real captured times
+  ---
+  duration_ms: 7.647828
+  type: 'test'
+  ...
+# Subtest: chart positions use elapsed time and a fixed 0–100 scale, not invented samples
+ok 29 - chart positions use elapsed time and a fixed 0–100 scale, not invented samples
+  ---
+  duration_ms: 0.9786
+  type: 'test'
+  ...
+# Subtest: unavailable battery and zero-capacity disk are not rendered as a fabricated zero percent
+ok 30 - unavailable battery and zero-capacity disk are not rendered as a fabricated zero percent
+  ---
+  duration_ms: 0.548876
+  type: 'test'
+  ...
+# Subtest: local mode resolves the actual Ollama provider and translations have matching keys
+ok 31 - local mode resolves the actual Ollama provider and translations have matching keys
+  ---
+  duration_ms: 2.987706
+  type: 'test'
+  ...
+# Subtest: healthy snapshot produces zero diagnostic issues
+ok 32 - healthy snapshot produces zero diagnostic issues
+  ---
+  duration_ms: 1.859719
+  type: 'test'
+  ...
+# Subtest: single non-critical real spike avoids false alarm when consecutive readings = 2
+ok 33 - single non-critical real spike avoids false alarm when consecutive readings = 2
+  ---
+  duration_ms: 0.308365
+  type: 'test'
+  ...
+# Subtest: consecutive real high RAM readings trigger high_ram warning with evidence
+ok 34 - consecutive real high RAM readings trigger high_ram warning with evidence
+  ---
+  duration_ms: 0.29491
+  type: 'test'
+  ...
+# Subtest: simulated low_disk and network_offline scenarios are detected and tagged simulated
+ok 35 - simulated low_disk and network_offline scenarios are detected and tagged simulated
+  ---
+  duration_ms: 0.503962
+  type: 'test'
+  ...
+# Subtest: notification cooldown suppresses duplicate notifications within cooldown window
+ok 36 - notification cooldown suppresses duplicate notifications within cooldown window
+  ---
+  duration_ms: 0.338831
+  type: 'test'
+  ...
+# Subtest: safe repair catalog only contains non-destructive allowlisted entries with rollback info
+ok 37 - safe repair catalog only contains non-destructive allowlisted entries with rollback info
+  ---
+  duration_ms: 1.582417
+  type: 'test'
+  ...
+# Subtest: arbitrary shell strings are rejected by repair catalog allowlist
+ok 38 - arbitrary shell strings are rejected by repair catalog allowlist
+  ---
+  duration_ms: 0.269728
+  type: 'test'
+  ...
+1..38
+# tests 38
+# suites 0
+# pass 38
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3359.732426
+
+> nexa-ai-desktop-companion@1.0.0 build
+> vite build
+
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - `__dirname` (vite.config.ts:21:40). Use `import.meta.dirname` instead
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+vite v8.4.0 building client environment for production...
+transforming...
+[32m✓[0m 1775 modules transformed.
+rendering chunks...
+computing gzip size...
+[2mdist/[0m[32mindex.html                 [0m[1;2m  1.40 kB[0m[2m │ gzip:   0.62 kB[0m
+[2mdist/[0m[2massets/[0m[35mindex-LCVy6CEm.css  [0m[1;2m 53.35 kB[0m[2m │ gzip:  11.40 kB[0m
+[2mdist/[0m[2massets/[0m[36mindex-CT2E-4ip.js   [0m[33;1m951.89 kB[0m[2m │ gzip: 252.98 kB[0m
+
+[plugin builtin:vite-reporter] [33;1m
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[0m
+✓ built in 519ms

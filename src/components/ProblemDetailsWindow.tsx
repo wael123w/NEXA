@@ -34,7 +34,7 @@ export function ProblemDetailsWindow() {
   const copy = getCopy(settings.language);
   const isRtl = settings.language === 'ar';
   const issue =
-    openIssues.find((i) => i.id === selectedIssueId) ?? openIssues[0] ?? null;
+    openIssues.find((i) => i.id === selectedIssueId) ?? null;
 
   const suggestedRepair = issue?.suggestedRepairId
     ? repairCatalog.find((r) => r.id === issue.suggestedRepairId) ?? null
