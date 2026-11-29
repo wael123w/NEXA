@@ -20,28 +20,28 @@ export const BUILTIN_AVATARS: Omit<AvatarAsset, 'createdAt'>[] = [
     id: 'core',
     name: 'NEXA Core',
     kind: 'builtin',
-    imageUrl: '/src/assets/images/nexa_avatar_core_1795942357557.jpg',
+    imageUrl: '/assets/images/nexa_avatar_core_1795942357557.jpg',
     accentColor: '#38bdf8',
   },
   {
     id: 'aegis',
     name: 'Aegis Owl',
     kind: 'builtin',
-    imageUrl: '/src/assets/images/nexa_avatar_owl_1795942357015.jpg',
+    imageUrl: '/assets/images/nexa_avatar_owl_1795942357015.jpg',
     accentColor: '#f59e0b',
   },
   {
     id: 'kitsune',
     name: 'Kitsune Fox',
     kind: 'builtin',
-    imageUrl: '/src/assets/images/nexa_avatar_fox_1795942358727.jpg',
+    imageUrl: '/assets/images/nexa_avatar_fox_1795942358727.jpg',
     accentColor: '#f97316',
   },
   {
     id: 'lumen',
     name: 'Lumen Prism',
     kind: 'builtin',
-    imageUrl: '/src/assets/images/nexa_avatar_spark_1795942359442.jpg',
+    imageUrl: '/assets/images/nexa_avatar_spark_1795942359442.jpg',
     accentColor: '#60a5fa',
   },
 ];
@@ -176,7 +176,7 @@ export class NexaDatabase {
   private db: DatabaseSync;
   public readonly dbPath: string;
 
-  constructor(dbPath: string = path.resolve(process.cwd(), 'data', 'nexa.sqlite')) {
+  constructor(dbPath: string = path.join(process.env.NEXA_DATA_DIR ?? path.resolve(process.cwd(), 'data'), 'nexa.sqlite')) {
     this.dbPath = dbPath;
     if (dbPath !== ':memory:') {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });

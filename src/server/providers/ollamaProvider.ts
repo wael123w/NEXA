@@ -31,6 +31,16 @@ export class OllamaProvider implements IAiProvider {
     this.endpoint = endpoint;
   }
 
+  private async fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(input, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   public setEndpoint(endpoint: string): void {
     this.endpoint = endpoint;
   }
@@ -110,11 +120,11 @@ export class OllamaProvider implements IAiProvider {
       { role: 'user', content: params.userMessage },
     ];
 
-    const res = await fetch(`${this.endpoint.replace(/\/$/, '')}/api/chat`, {
+    const res = await this.fetchWithTimeout(`${this.endpoint.replace(/\/$/, '')}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: params.model, messages, stream: false }),
-    });
+    }, 120_000);
     if (!res.ok) {
       throw new Error(`Local Ollama error (${res.status}).`);
     }
@@ -133,7 +143,7 @@ export class OllamaProvider implements IAiProvider {
     if (!base64 || !isAllowedLocalUrl(this.endpoint)) {
       throw new Error('Invalid image or non-local Ollama endpoint.');
     }
-    const res = await fetch(`${this.endpoint.replace(/\/$/, '')}/api/chat`, {
+    const res = await this.fetchWithTimeout(`${this.endpoint.replace(/\/$/, '')}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -144,7 +154,7 @@ export class OllamaProvider implements IAiProvider {
         ],
         stream: false,
       }),
-    });
+    }, 120_000);
     if (!res.ok) {
       throw new Error(`Local Ollama vision error (${res.status}).`);
     }

@@ -570,6 +570,18 @@ export function SettingsWindow() {
                 />
               </label>
 
+              <label className="flex items-center justify-between gap-4 cursor-pointer">
+                <span className="font-medium text-slate-900 dark:text-slate-100">
+                  {copy.settings.privacy.voiceOutput}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.voiceOutputEnabled}
+                  onChange={(e) => void updateSettings({ voiceOutputEnabled: e.target.checked })}
+                  className="h-4 w-4 accent-sky-600"
+                />
+              </label>
+
               <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
                 <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {copy.settings.privacy.localStorageInfo}

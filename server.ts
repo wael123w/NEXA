@@ -28,7 +28,10 @@ import { NexaDatabase } from './src/server/db';
 import { executeApprovedRepair } from './src/server/repairEngine';
 import { collectRealSystemSnapshot } from './src/server/systemMonitor';
 
-const PORT = Number(process.env.PORT ?? 3000);
+const PORT = Number(process.env.NEXA_PORT ?? process.env.PORT ?? 3000);
+const HOST = process.env.NEXA_HOST ?? '127.0.0.1';
+const DATA_DIR = process.env.NEXA_DATA_DIR ?? path.resolve(process.cwd(), 'data');
+const DIST_DIR = process.env.NEXA_DIST_DIR ?? path.resolve(process.cwd(), 'dist');
 const isProduction = process.env.NODE_ENV === 'production';
 
 async function runHealthCycle(
@@ -93,7 +96,7 @@ async function runHealthCycle(
 }
 
 async function startServer() {
-  const db = new NexaDatabase();
+  const db = new NexaDatabase(path.join(DATA_DIR, 'nexa.sqlite'));
   const app = express();
   app.use(express.json({ limit: '8mb' }));
 
@@ -302,6 +305,17 @@ async function startServer() {
       return;
     }
     try {
+      if (parsed.data.approved) {
+        if (!parsed.data.issueId) {
+          res.status(400).json({ error: 'An open issue must be selected before approving a repair.' });
+          return;
+        }
+        const issue = db.listIssues('open').find((item) => item.id === parsed.data.issueId);
+        if (!issue || issue.suggestedRepairId !== parsed.data.repairId) {
+          res.status(409).json({ error: 'The selected repair is not linked to the current open issue.' });
+          return;
+        }
+      }
       const result = await executeApprovedRepair(
         db,
         parsed.data.repairId,
@@ -337,10 +351,9 @@ async function startServer() {
 
   // Frontend serving (Vite middleware in dev, static dist/ in prod)
   if (isProduction) {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*splat', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.use(express.static(DIST_DIR));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(DIST_DIR, 'index.html'));
     });
   } else {
     const vite = await createViteServer({
@@ -366,8 +379,11 @@ async function startServer() {
   };
   scheduleMonitor();
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`NEXA server listening on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`NEXA server listening on http://${HOST}:${PORT}`);
+    if (process.send) {
+      process.send({ type: 'ready', port: PORT });
+    }
   });
 
   const shutdown = () => {

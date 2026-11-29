@@ -72,8 +72,9 @@ export class GeminiProvider implements IAiProvider {
     }
 
     try {
+      const requestedModel = GEMINI_MODELS.includes(model as (typeof GEMINI_MODELS)[number]) ? model : 'gemini-3.1-flash-lite';
       const response = await client.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: requestedModel,
         contents: 'Reply with OK.',
         config: { systemInstruction: 'Respond with exactly OK.' },
       });
@@ -81,7 +82,7 @@ export class GeminiProvider implements IAiProvider {
         ok: Boolean(response.text),
         providerId: this.id,
         providerName: this.name,
-        model: 'gemini-3.1-flash-lite',
+        model: requestedModel,
         detail: 'Verified connection to Gemini Cloud.',
         latencyMs: Date.now() - started,
       };

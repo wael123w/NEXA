@@ -6,11 +6,12 @@ directories:
   buildResources: build
 files:
   - dist/**/*
-  - electron/**/*
-  - server.ts
+  - dist-electron/**/*
+  - build/**/*
   - package.json
 asar: true
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:

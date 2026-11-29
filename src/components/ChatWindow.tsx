@@ -43,6 +43,7 @@ export function ChatWindow() {
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(undefined);
   const [highThinking, setHighThinking] = useState(settings.highThinkingEnabled);
   const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -137,10 +138,16 @@ export function ChatWindow() {
   };
 
   const handleVoiceToggle = () => {
+    setVoiceError(null);
     if (listening) {
       recognitionRef.current?.stop();
       setListening(false);
       setCompanionState('idle');
+      return;
+    }
+
+    if (!settings.microphoneEnabled) {
+      setVoiceError(isRtl ? 'فعّل إذن الميكروفون من الإعدادات أولاً.' : 'Enable microphone permission in Settings first.');
       return;
     }
 
@@ -149,9 +156,11 @@ export function ChatWindow() {
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
     };
     const SpeechRec = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-    if (!SpeechRec) return;
+    if (!SpeechRec) {
+      setVoiceError(isRtl ? 'التعرف على الكلام غير مدعوم في هذا النظام.' : 'Speech recognition is not supported on this system.');
+      return;
+    }
 
-    void updateSettings({ microphoneEnabled: true });
     const rec = new SpeechRec();
     rec.lang = settings.voiceLanguage === 'ar' ? 'ar-SA' : 'en-US';
     rec.interimResults = false;
@@ -165,6 +174,7 @@ export function ChatWindow() {
     rec.onerror = () => {
       setListening(false);
       setCompanionState('idle');
+      setVoiceError(isRtl ? 'تعذر الوصول إلى الميكروفون أو تم رفض الإذن.' : 'Microphone access failed or permission was denied.');
     };
     rec.onend = () => {
       setListening(false);
@@ -173,11 +183,18 @@ export function ChatWindow() {
     recognitionRef.current = rec;
     setListening(true);
     setCompanionState('listening');
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+      setCompanionState('idle');
+      setVoiceError(isRtl ? 'تعذر بدء التسجيل الصوتي.' : 'Unable to start voice input.');
+    }
   };
 
   const speakText = (text: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (!settings.voiceOutputEnabled) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = settings.language === 'ar' ? 'ar-SA' : 'en-US';
@@ -344,6 +361,7 @@ export function ChatWindow() {
             {chatError}
           </div>
         )}
+        {voiceError && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{voiceError}</p>}
       </div>
 
       {/* Attachment preview */}
@@ -409,11 +427,12 @@ export function ChatWindow() {
             <button
               type="button"
               onClick={handleVoiceToggle}
+              disabled={!settings.microphoneEnabled && !listening}
               aria-label={listening ? copy.chat.stopVoice : copy.chat.voiceInput}
               className={`rounded-lg p-1.5 transition-colors ${
                 listening
                   ? 'bg-red-500/15 text-red-500'
-                  : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                  : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-40 disabled:cursor-not-allowed'
               }`}
             >
               {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}

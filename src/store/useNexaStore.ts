@@ -141,7 +141,7 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
     } catch (err) {
       set({
         loading: false,
-        initialized: true,
+        initialized: false,
         error: err instanceof Error ? err.message : 'Failed to initialize NEXA',
       });
     }
@@ -163,8 +163,11 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
       }
       const data = await res.json();
       set({ settings: AppSettingsSchema.parse(data.settings) });
-    } catch {
-      set({ settings: prev });
+    } catch (err) {
+      set({
+        settings: prev,
+        error: err instanceof Error ? err.message : 'Failed to save settings',
+      });
     }
   },
 
@@ -250,7 +253,9 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
     const res = await fetch('/api/chat/history', { method: 'DELETE' });
     if (res.ok) {
       set({ messages: [], chatError: null, fallbackNotice: null });
+      return;
     }
+    throw new Error(`Failed to clear chat history (${res.status})`);
   },
 
   runSystemCheck: async (simulatedScenario) => {
@@ -280,8 +285,11 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
           }
         }, 2500);
       }
-    } catch {
-      set({ companionState: 'error' });
+    } catch (err) {
+      set({
+        companionState: 'error',
+        error: err instanceof Error ? err.message : 'System check failed',
+      });
     }
   },
 
@@ -292,7 +300,9 @@ export const useNexaStore = create<NexaStore>((set, get) => ({
     if (res.ok) {
       const data = await res.json();
       set({ activeNotifications: data.activeNotifications ?? [] });
+      return;
     }
+    throw new Error(`Failed to dismiss notification (${res.status})`);
   },
 
   executeRepair: async (repairId, issueId, approved) => {

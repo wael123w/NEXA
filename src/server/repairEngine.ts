@@ -80,7 +80,10 @@ export async function executeApprovedRepair(
     }
 
     case 'preview_disk_cleanup': {
-      const cacheDir = path.resolve(process.cwd(), 'data', 'temp_cache');
+      const cacheDir = path.resolve(
+        process.env.NEXA_DATA_DIR ?? path.resolve(process.cwd(), 'data'),
+        'temp_cache',
+      );
       fs.mkdirSync(cacheDir, { recursive: true });
       let removedFiles = 0;
       let freedBytes = 0;

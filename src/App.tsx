@@ -9,8 +9,7 @@ import { SetupWizard } from './components/SetupWizard';
 import { getCopy } from './shared/i18n';
 import type { SimulatedScenario } from './shared/schemas';
 import { useNexaStore } from './store/useNexaStore';
-
-const WALLPAPER_URL = '/src/assets/images/desktop_backdrop_dark_1795942359086.jpg';
+import wallpaperUrl from './assets/images/desktop_backdrop_dark_1795942359086.jpg';
 
 export default function App() {
   const initialized = useNexaStore((s) => s.initialized);
@@ -23,6 +22,7 @@ export default function App() {
   const setSettingsOpen = useNexaStore((s) => s.setSettingsOpen);
   const runSystemCheck = useNexaStore((s) => s.runSystemCheck);
   const openProblemDetails = useNexaStore((s) => s.openProblemDetails);
+  const error = useNexaStore((s) => s.error);
 
   const [checkingSystem, setCheckingSystem] = useState(false);
 
@@ -38,13 +38,26 @@ export default function App() {
     document.documentElement.lang = settings.language;
   }, [settings.theme, settings.language]);
 
-  if (!initialized || loading) {
+  if (loading) {
     return (
       <main className="min-h-screen w-full flex items-center justify-center bg-slate-950 text-slate-200 text-sm">
         <span>Loading NEXA...</span>
       </main>
     );
   }
+
+  if (error) {
+    const retry = () => void bootstrap(false);
+    return (
+      <main className="min-h-screen w-full flex flex-col items-center justify-center gap-4 bg-slate-950 text-slate-200 text-sm p-6 text-center">
+        <h1 className="text-lg font-semibold">Unable to start NEXA</h1>
+        <p className="max-w-md text-slate-400">{error}</p>
+        <button type="button" onClick={retry} className="rounded-lg bg-sky-600 px-4 py-2 text-white hover:bg-sky-500">Retry</button>
+      </main>
+    );
+  }
+
+  if (!initialized) return null;
 
   const t = getCopy(settings.language);
   const isRtl = settings.language === 'ar';
@@ -72,7 +85,7 @@ export default function App() {
         <div
           aria-hidden="true"
           className="fixed inset-0 bg-cover bg-center opacity-75 pointer-events-none"
-          style={{ backgroundImage: `url(${WALLPAPER_URL})` }}
+          style={{ backgroundImage: `url(${wallpaperUrl})` }}
         />
       ) : (
         <div
