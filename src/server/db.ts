@@ -264,6 +264,17 @@ export class NexaDatabase {
       'Managed server-side Gemini integration',
     );
     insertProvider.run(
+      'codecraft-api',
+      'CodeCraft API',
+      'cloud_managed',
+      1,
+      'https://codecraftapi.com/v1',
+      'claude-opus-4.8',
+      'unconfigured',
+      null,
+      'OpenAI-compatible hosted AI provider',
+    );
+    insertProvider.run(
       'local-ollama',
       'Ollama Local AI',
       'local',

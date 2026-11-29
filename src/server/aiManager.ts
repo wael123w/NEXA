@@ -1,4 +1,5 @@
 import type { AppSettings, ChatMessage, Language, SystemSnapshot } from '../shared/schemas';
+import { CodeCraftProvider } from './providers/codecraftProvider';
 import { GeminiProvider } from './providers/geminiProvider';
 import { OllamaProvider } from './providers/ollamaProvider';
 import type { IAiProvider, ProviderConnectionResult } from './providers/types';
@@ -12,13 +13,14 @@ export interface AiChatResponse {
 }
 
 const geminiProvider = new GeminiProvider();
+const codecraftProvider = new CodeCraftProvider();
 const ollamaProvider = new OllamaProvider();
 
 export function getRegisteredProviders(settings?: AppSettings): IAiProvider[] {
   if (settings) {
     ollamaProvider.setEndpoint(settings.localEndpoint);
   }
-  return [geminiProvider, ollamaProvider];
+  return [geminiProvider, codecraftProvider, ollamaProvider];
 }
 
 export async function checkLocalOllamaAvailability(endpoint: string) {
@@ -28,6 +30,10 @@ export async function checkLocalOllamaAvailability(endpoint: string) {
 
 export async function checkGeminiAvailability() {
   return geminiProvider.checkAvailability();
+}
+
+export async function checkCodeCraftAvailability() {
+  return codecraftProvider.checkAvailability();
 }
 
 export async function testAiConnection(
@@ -45,6 +51,9 @@ export async function testAiConnection(
 
   if (providerId === 'local-ollama' || settings.aiMode === 'local') {
     return ollamaProvider.testConnection(overrideModel ?? settings.localModelName);
+  }
+  if (providerId === 'codecraft-api') {
+    return codecraftProvider.testConnection(overrideModel ?? settings.preferredModel);
   }
   return geminiProvider.testConnection(overrideModel ?? settings.preferredModel);
 }
@@ -135,9 +144,26 @@ export async function generateAssistantReply(params: {
     }
   }
 
-  // 2. Online / Automatic Gemini Cloud provider
+  // 2. Try the selected CodeCraft provider before the Gemini fallback.
+  let codecraftError: unknown = null;
+  if (settings.preferredProviderId === 'codecraft-api') {
+    try {
+      const available = await codecraftProvider.checkAvailability();
+      if (!available.available) throw new Error(available.detail);
+      const res = imageDataUrl
+        ? await codecraftProvider.analyzeImage({ model: settings.preferredModel, systemInstruction, history, userMessage, imageDataUrl, highThinking: useHighThinking, language: activeLang })
+        : await codecraftProvider.sendMessage({ model: settings.preferredModel, systemInstruction, history, userMessage, highThinking: useHighThinking, language: activeLang });
+      return { text: res.text, providerUsed: res.providerName, modelUsed: res.modelUsed, thinkingLevel: res.thinkingLevel };
+    } catch (error) {
+      codecraftError = error;
+      if (settings.aiMode === 'online') throw error;
+    }
+  }
+
+  // 3. Online / Automatic Gemini Cloud provider
   const geminiAvail = await geminiProvider.checkAvailability();
   if (!geminiAvail.available) {
+    if (codecraftError instanceof Error) throw codecraftError;
     throw new Error(
       activeLang === 'ar'
         ? 'لا يوجد مزوّد ذكاء اصطناعي متاح حالياً. تأكد من إعداد GEMINI_API_KEY على الخادم أو تشغيل Ollama محلياً.'
@@ -147,7 +173,7 @@ export async function generateAssistantReply(params: {
 
   const targetModel = useHighThinking
     ? 'gemini-4-carbon'
-    : settings.preferredModel === 'local-ollama'
+    : settings.preferredProviderId === 'codecraft-api' || settings.preferredModel === 'local-ollama'
       ? 'gemini-4-hydrogen'
       : settings.preferredModel;
 
@@ -164,7 +190,7 @@ export async function generateAssistantReply(params: {
         )
       : [targetModel];
 
-  let lastErr: unknown = null;
+  let lastErr: unknown = codecraftError;
   for (let i = 0; i < candidateModels.length; i += 1) {
     const model = candidateModels[i];
     try {

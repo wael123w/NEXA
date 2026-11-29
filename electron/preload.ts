@@ -12,6 +12,8 @@ export interface NexaDesktopBridge {
   showNotification: (title: string, body: string) => Promise<{ ok: boolean }>;
   getGeminiCredentialStatus: () => Promise<{ configured: boolean }>;
   saveGeminiCredential: (secret: string) => Promise<{ ok: boolean; configured?: boolean; error?: string }>;
+  getCodeCraftCredentialStatus: () => Promise<{ configured: boolean }>;
+  saveCodeCraftCredential: (secret: string) => Promise<{ ok: boolean; configured?: boolean; error?: string }>;
   requestMainAction: (action: 'chat' | 'settings' | 'check') => Promise<{ ok: boolean }>;
   notifyRendererReady: () => Promise<{ ok: boolean }>;
   onMainAction: (callback: (action: string) => void) => () => void;
@@ -32,6 +34,8 @@ const bridge: NexaDesktopBridge = {
   showNotification: (title, body) => ipcRenderer.invoke('nexa:show-notification', { title, body }),
   getGeminiCredentialStatus: () => ipcRenderer.invoke('nexa:gemini-credential-status'),
   saveGeminiCredential: (secret) => ipcRenderer.invoke('nexa:save-gemini-credential', secret),
+  getCodeCraftCredentialStatus: () => ipcRenderer.invoke('nexa:codecraft-credential-status'),
+  saveCodeCraftCredential: (secret) => ipcRenderer.invoke('nexa:save-codecraft-credential', secret),
   requestMainAction: (action) => ipcRenderer.invoke('nexa:request-main-action', action),
   notifyRendererReady: () => ipcRenderer.invoke('nexa:renderer-ready'),
   onMainAction: (callback) => {

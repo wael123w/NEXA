@@ -20,7 +20,7 @@
     "dist:win": "npm run build:electron && electron-builder --config electron/electron-builder.yml --win nsis portable --x64",
     "clean": "node -e \"for (const p of ['dist','dist-electron','release']) require('node:fs').rmSync(p,{recursive:true,force:true})\"",
     "lint": "tsc --noEmit && tsc --noEmit -p electron/tsconfig.electron.json",
-    "test": "tsx --test src/shared/*.test.ts src/server/*.test.ts",
+    "test": "tsx --test src/shared/*.test.ts src/server/*.test.ts src/server/providers/*.test.ts",
     "check": "npm run lint && npm test && npm run build"
   },
   "dependencies": {

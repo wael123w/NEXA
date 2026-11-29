@@ -30,6 +30,9 @@ export function SettingsWindow() {
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [geminiKeyConfigured, setGeminiKeyConfigured] = useState<boolean | null>(null);
   const [savingGeminiKey, setSavingGeminiKey] = useState(false);
+  const [codeCraftApiKey, setCodeCraftApiKey] = useState('');
+  const [codeCraftKeyConfigured, setCodeCraftKeyConfigured] = useState<boolean | null>(null);
+  const [savingCodeCraftKey, setSavingCodeCraftKey] = useState(false);
   const [credentialError, setCredentialError] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
 
@@ -44,9 +47,15 @@ export function SettingsWindow() {
 
   useEffect(() => {
     if (!settingsOpen || !window.nexaDesktop?.isElectron) return;
-    void window.nexaDesktop.getGeminiCredentialStatus()
-      .then((result) => setGeminiKeyConfigured(result.configured))
-      .catch(() => setGeminiKeyConfigured(false));
+    void Promise.all([window.nexaDesktop.getGeminiCredentialStatus(), window.nexaDesktop.getCodeCraftCredentialStatus()])
+      .then(([gemini, codecraft]) => {
+        setGeminiKeyConfigured(gemini.configured);
+        setCodeCraftKeyConfigured(codecraft.configured);
+      })
+      .catch(() => {
+        setGeminiKeyConfigured(false);
+        setCodeCraftKeyConfigured(false);
+      });
   }, [settingsOpen]);
 
   if (!settingsOpen) {
@@ -74,7 +83,7 @@ export function SettingsWindow() {
   };
 
   const handleTestAndSaveAi = async () => {
-    const providerId: 'local-ollama' | 'gemini-cloud' = draftAiMode === 'local' ? 'local-ollama' : draftAiMode === 'online' ? 'gemini-cloud' : draftProviderId as 'local-ollama' | 'gemini-cloud';
+    const providerId = (draftAiMode === 'local' ? 'local-ollama' : draftProviderId) as 'local-ollama' | 'gemini-cloud' | 'codecraft-api';
     const model = providerId === 'local-ollama' ? draftLocalModel : draftModel;
     const connected = await testAiProvider({
       providerId,
@@ -107,6 +116,25 @@ export function SettingsWindow() {
       setCredentialError(err instanceof Error ? err.message : 'Could not save the key.');
     } finally {
       setSavingGeminiKey(false);
+    }
+  };
+
+  const handleSaveCodeCraftKey = async () => {
+    if (!window.nexaDesktop?.isElectron) {
+      setCredentialError(isRtl ? 'حفظ مفتاح CodeCraft المشفر متاح في تطبيق Windows فقط.' : 'Encrypted CodeCraft key storage is available in the Windows app only.');
+      return;
+    }
+    setSavingCodeCraftKey(true);
+    setCredentialError(null);
+    try {
+      const result = await window.nexaDesktop.saveCodeCraftCredential(codeCraftApiKey.trim());
+      if (!result.ok) throw new Error(result.error ?? 'Could not save the key.');
+      setCodeCraftKeyConfigured(result.configured ?? false);
+      setCodeCraftApiKey('');
+    } catch (err) {
+      setCredentialError(err instanceof Error ? err.message : 'Could not save the key.');
+    } finally {
+      setSavingCodeCraftKey(false);
     }
   };
 
@@ -418,7 +446,7 @@ export function SettingsWindow() {
                     setDraftAiMode(mode);
                     if (mode === 'local') {
                       setDraftProviderId('local-ollama');
-                    } else {
+                    } else if (draftProviderId === 'local-ollama') {
                       setDraftProviderId('gemini-cloud');
                     }
                   }}
@@ -437,10 +465,15 @@ export function SettingsWindow() {
                   </span>
                   <select
                     value={draftProviderId}
-                    onChange={(e) => setDraftProviderId(e.target.value)}
+                    onChange={(e) => {
+                      const provider = e.target.value;
+                      setDraftProviderId(provider);
+                      if (provider === 'codecraft-api' && draftModel.startsWith('gemini-')) setDraftModel('claude-opus-4.8');
+                    }}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
                   >
                     <option value="gemini-cloud">Gemini Cloud (Managed)</option>
+                    <option value="codecraft-api">CodeCraft API</option>
                     <option value="local-ollama">Ollama Local AI</option>
                   </select>
                 </label>
@@ -449,7 +482,9 @@ export function SettingsWindow() {
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {copy.settings.ai.model}
                   </span>
-                  <select
+                  {draftProviderId === 'codecraft-api' ? (
+                    <input type="text" value={draftModel} onChange={(e) => setDraftModel(e.target.value as AiModelId)} placeholder="e.g. claude-opus-4.8" maxLength={128} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100" />
+                  ) : <select
                     value={draftModel}
                     onChange={(e) => setDraftModel(e.target.value as AiModelId)}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
@@ -461,7 +496,7 @@ export function SettingsWindow() {
                     <option value="gemini-4-neon">gemini-4-neon (Complex)</option>
                     <option value="gemini-4-carbon">gemini-4-carbon (Deep Reasoning)</option>
                     <option value="local-ollama">Local Ollama Model</option>
-                  </select>
+                  </select>}
                 </label>
               </div>
 
@@ -492,7 +527,7 @@ export function SettingsWindow() {
                 </div>
               )}
 
-              {(draftAiMode !== 'local' && draftProviderId !== 'local-ollama') && (
+              {draftProviderId === 'gemini-cloud' && (
                 <section className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3" aria-label={isRtl ? 'مفتاح Gemini' : 'Gemini API key'}>
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-medium text-slate-900 dark:text-slate-100">{isRtl ? 'مفتاح Gemini API' : 'Gemini API key'}</span>
@@ -502,6 +537,21 @@ export function SettingsWindow() {
                   <div className="flex gap-2">
                     <input type="password" autoComplete="new-password" value={geminiApiKey} onChange={(e) => setGeminiApiKey(e.target.value)} maxLength={512} placeholder={geminiKeyConfigured ? (isRtl ? 'أدخل مفتاحاً جديداً للاستبدال' : 'Enter a new key to replace it') : (isRtl ? 'الصق مفتاح API' : 'Paste API key')} className="min-w-0 flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm" />
                     <button type="button" disabled={savingGeminiKey || (!geminiApiKey.trim() && !geminiKeyConfigured)} onClick={() => void handleSaveGeminiKey()} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{savingGeminiKey ? (isRtl ? 'جارٍ الحفظ…' : 'Saving…') : geminiApiKey.trim() ? (isRtl ? 'حفظ مشفر' : 'Save encrypted') : (isRtl ? 'إزالة المفتاح' : 'Remove key')}</button>
+                  </div>
+                  {credentialError && <p role="alert" className="text-xs text-red-500">{credentialError}</p>}
+                </section>
+              )}
+
+              {draftProviderId === 'codecraft-api' && (
+                <section className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3" aria-label={isRtl ? 'مفتاح CodeCraft' : 'CodeCraft API key'}>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-medium text-slate-900 dark:text-slate-100">{isRtl ? 'مفتاح CodeCraft API' : 'CodeCraft API key'}</span>
+                    <span className="text-xs text-slate-500">{codeCraftKeyConfigured === null ? (isRtl ? 'جارٍ التحقق…' : 'Checking…') : codeCraftKeyConfigured ? (isRtl ? 'مخزن مشفراً' : 'Stored encrypted') : (isRtl ? 'غير مُعدّ' : 'Not configured')}</span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{isRtl ? 'يُشفّر المفتاح عبر مخزن مفاتيح نظام التشغيل، ولا يُحفظ في قاعدة بيانات NEXA أو النسخ الاحتياطية.' : 'Encrypted with the operating system credential store; never saved in NEXA’s database or backups.'}</p>
+                  <div className="flex gap-2">
+                    <input type="password" autoComplete="new-password" value={codeCraftApiKey} onChange={(e) => setCodeCraftApiKey(e.target.value)} maxLength={512} placeholder={codeCraftKeyConfigured ? (isRtl ? 'أدخل مفتاحاً جديداً للاستبدال' : 'Enter a new key to replace it') : (isRtl ? 'الصق مفتاح API' : 'Paste API key')} className="min-w-0 flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm" />
+                    <button type="button" disabled={savingCodeCraftKey || (!codeCraftApiKey.trim() && !codeCraftKeyConfigured)} onClick={() => void handleSaveCodeCraftKey()} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{savingCodeCraftKey ? (isRtl ? 'جارٍ الحفظ…' : 'Saving…') : codeCraftApiKey.trim() ? (isRtl ? 'حفظ مشفر' : 'Save encrypted') : (isRtl ? 'إزالة المفتاح' : 'Remove key')}</button>
                   </div>
                   {credentialError && <p role="alert" className="text-xs text-red-500">{credentialError}</p>}
                 </section>

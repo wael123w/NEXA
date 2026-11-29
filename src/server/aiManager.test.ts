@@ -39,10 +39,11 @@ async function closeServer(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 
-test('AI Provider Manager registers unified Gemini and Ollama providers', async () => {
+test('AI Provider Manager registers unified Gemini, CodeCraft, and Ollama providers', async () => {
   const settings = AppSettingsSchema.parse({});
   const providers = getRegisteredProviders(settings);
-  assert.equal(providers.length, 2);
+  assert.equal(providers.length, 3);
+  assert.ok(providers.some((provider) => provider.id === 'codecraft-api'));
   for (const provider of providers) {
     assert.equal(typeof provider.sendMessage, 'function');
     assert.equal(typeof provider.analyzeImage, 'function');

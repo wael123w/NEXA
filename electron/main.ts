@@ -46,6 +46,10 @@ function getCredentialPath(): string {
   return path.join(app.getPath('userData'), 'credentials', 'gemini.enc');
 }
 
+function getCodeCraftCredentialPath(): string {
+  return path.join(app.getPath('userData'), 'credentials', 'codecraft.enc');
+}
+
 function getStoredGeminiKey(): string | undefined {
   const file = getCredentialPath();
   if (!fs.existsSync(file)) return process.env.GEMINI_API_KEY;
@@ -53,6 +57,17 @@ function getStoredGeminiKey(): string | undefined {
     return decryptSecret(fs.readFileSync(file, 'utf8').trim());
   } catch (error) {
     console.error('Could not decrypt the saved Gemini credential:', error);
+    return undefined;
+  }
+}
+
+function getStoredCodeCraftKey(): string | undefined {
+  const file = getCodeCraftCredentialPath();
+  if (!fs.existsSync(file)) return process.env.CODECRAFT_API_KEY;
+  try {
+    return decryptSecret(fs.readFileSync(file, 'utf8').trim());
+  } catch (error) {
+    console.error('Could not decrypt the saved CodeCraft credential:', error);
     return undefined;
   }
 }
@@ -84,6 +99,7 @@ async function startServer(): Promise<void> {
   serverExited = false;
   serverUrl = `http://127.0.0.1:${port}`;
   const savedKey = getStoredGeminiKey();
+  const savedCodeCraftKey = getStoredCodeCraftKey();
   serverProcess = fork(serverPath, [], {
     cwd: dataDir,
     env: {
@@ -94,6 +110,7 @@ async function startServer(): Promise<void> {
       NEXA_DATA_DIR: dataDir,
       NEXA_DIST_DIR: distDir,
       ...(savedKey ? { GEMINI_API_KEY: savedKey } : {}),
+      ...(savedCodeCraftKey ? { CODECRAFT_API_KEY: savedCodeCraftKey } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
@@ -250,6 +267,32 @@ function registerIpcHandlers(): void {
         fs.renameSync(tmp, file);
       }
       serverProcess?.send({ type: 'nexa:set-gemini-api-key', key: parsed.data });
+      return { ok: true, configured: Boolean(parsed.data) };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Could not store encrypted credential.' };
+    }
+  });
+  ipcMain.handle('nexa:codecraft-credential-status', (event) => {
+    if (!isTrustedSender(event)) return { configured: false };
+    return { configured: Boolean(getStoredCodeCraftKey()) };
+  });
+  ipcMain.handle('nexa:save-codecraft-credential', (event, raw: unknown) => {
+    if (!isTrustedSender(event) || typeof raw !== 'string') return { ok: false, error: 'Invalid credential request.' };
+    const parsed = CredentialSchema.safeParse(raw.trim());
+    if (!parsed.success) return { ok: false, error: 'API key must be 512 characters or fewer.' };
+    try {
+      const file = getCodeCraftCredentialPath();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (!parsed.data) {
+        if (fs.existsSync(file)) fs.unlinkSync(file);
+        delete process.env.CODECRAFT_API_KEY;
+      } else {
+        const encrypted = encryptSecret(parsed.data);
+        const tmp = `${file}.tmp`;
+        fs.writeFileSync(tmp, encrypted, { mode: 0o600 });
+        fs.renameSync(tmp, file);
+      }
+      serverProcess?.send({ type: 'nexa:set-codecraft-api-key', key: parsed.data });
       return { ok: true, configured: Boolean(parsed.data) };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : 'Could not store encrypted credential.' };

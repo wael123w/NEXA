@@ -30,8 +30,9 @@ export const AiModelIdSchema = z.enum([
   'gemini-4-argon',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
+  'claude-opus-4.8',
   'local-ollama',
-]);
+]).or(z.string().trim().min(1).max(128));
 export type AiModelId = z.infer<typeof AiModelIdSchema>;
 
 const LocalEndpointSchema = z.string().trim().min(1).max(255).url().refine((value) => {
@@ -66,7 +67,7 @@ const AppSettingsBaseSchema = z.object({
   posX: z.number().int().min(0).max(8000),
   posY: z.number().int().min(0).max(8000),
   aiMode: AiModeSchema,
-  preferredProviderId: z.enum(['gemini-cloud', 'local-ollama']),
+  preferredProviderId: z.enum(['gemini-cloud', 'local-ollama', 'codecraft-api']),
   preferredModel: AiModelIdSchema,
   highThinkingEnabled: z.boolean(),
   localEndpoint: LocalEndpointSchema,
@@ -102,7 +103,7 @@ export const AppSettingsSchema = z.object({
   posX: z.number().int().min(0).max(8000).default(1180),
   posY: z.number().int().min(0).max(8000).default(580),
   aiMode: AiModeSchema.default('automatic'),
-  preferredProviderId: z.enum(['gemini-cloud', 'local-ollama']).default('gemini-cloud'),
+  preferredProviderId: z.enum(['gemini-cloud', 'local-ollama', 'codecraft-api']).default('gemini-cloud'),
   preferredModel: AiModelIdSchema.default('gemini-4-hydrogen'),
   highThinkingEnabled: z.boolean().default(false),
   localEndpoint: LocalEndpointSchema.default('http://127.0.0.1:11434'),

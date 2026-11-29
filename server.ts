@@ -22,6 +22,7 @@ import {
 } from './src/shared/schemas';
 import {
   checkGeminiAvailability,
+  checkCodeCraftAvailability,
   checkLocalOllamaAvailability,
   generateAssistantReply,
   testAiConnection,
@@ -81,6 +82,10 @@ process.on('message', (message: unknown) => {
   if (payload.type === 'nexa:set-gemini-api-key' && typeof payload.key === 'string' && payload.key.length <= 512) {
     if (payload.key) process.env.GEMINI_API_KEY = payload.key;
     else delete process.env.GEMINI_API_KEY;
+  }
+  if (payload.type === 'nexa:set-codecraft-api-key' && typeof payload.key === 'string' && payload.key.length <= 512) {
+    if (payload.key) process.env.CODECRAFT_API_KEY = payload.key;
+    else delete process.env.CODECRAFT_API_KEY;
   }
 });
 
@@ -150,7 +155,7 @@ async function startServer() {
   const db = new NexaDatabase(path.join(DATA_DIR, 'nexa.sqlite'));
   const app = express();
   const AiTestRequestSchema = z.object({
-    providerId: z.enum(['gemini-cloud', 'local-ollama']).optional(),
+    providerId: z.enum(['gemini-cloud', 'local-ollama', 'codecraft-api']).optional(),
     localEndpoint: z.string().trim().min(1).max(255).optional(),
     model: z.string().trim().min(1).max(128).optional(),
   }).strict();
@@ -190,14 +195,20 @@ async function startServer() {
   app.get('/api/bootstrap', async (_req: Request, res: Response) => {
     try {
       const settings = db.getSettings();
-      const [geminiStatus, localStatus] = await Promise.all([
+      const [geminiStatus, codecraftStatus, localStatus] = await Promise.all([
         checkGeminiAvailability(),
+        checkCodeCraftAvailability(),
         checkLocalOllamaAvailability(settings.localEndpoint),
       ]);
       db.updateProviderStatus(
         'gemini-cloud',
         geminiStatus.available ? 'available' : 'unconfigured',
         geminiStatus.detail,
+      );
+      db.updateProviderStatus(
+        'codecraft-api',
+        codecraftStatus.available ? 'available' : codecraftStatus.status === 'unconfigured' ? 'unconfigured' : 'unavailable',
+        codecraftStatus.detail,
       );
       db.updateProviderStatus(
         'local-ollama',

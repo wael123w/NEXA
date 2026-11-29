@@ -23,6 +23,8 @@ declare global {
         setStartup(enabled: boolean): Promise<{ ok: boolean; openAtLogin?: boolean }>;
         getGeminiCredentialStatus(): Promise<{ configured: boolean }>;
         saveGeminiCredential(secret: string): Promise<{ ok: boolean; configured?: boolean; error?: string }>;
+        getCodeCraftCredentialStatus(): Promise<{ configured: boolean }>;
+        saveCodeCraftCredential(secret: string): Promise<{ ok: boolean; configured?: boolean; error?: string }>;
         onMainAction(callback: (action: string) => void): () => void;
         requestMainAction(action: 'chat' | 'settings' | 'check'): Promise<{ ok: boolean }>;
         notifyRendererReady(): Promise<{ ok: boolean }>;

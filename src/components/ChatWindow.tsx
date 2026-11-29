@@ -234,7 +234,7 @@ export function ChatWindow() {
               {settings.characterName}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              <span>{settings.aiMode === 'local' ? 'Ollama' : 'Gemini Cloud'}</span>
+              <span>{settings.aiMode === 'local' || (settings.aiMode === 'automatic' && settings.preferredProviderId === 'local-ollama') ? 'Ollama' : settings.preferredProviderId === 'codecraft-api' ? 'CodeCraft API' : 'Gemini Cloud'}</span>
               <span aria-hidden="true"> · </span>
               <span>
                 {settings.aiMode === 'local'
